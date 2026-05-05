@@ -1,0 +1,46 @@
+@startuml mr-pipeline.puml
+title mr-pipeline Use Case Diagram
+
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+actor "User" as User
+actor "Admin" as Admin
+
+' Generalization (Admin is a specialized User)
+Admin --|> User
+
+rectangle "mr-pipeline" as MrPipeline {
+  (Quick check for Exposure-Outcome pairs) as UC_QuickCheck
+  (Screening of Exposure-Outcome pairs) as UC_Screening
+  (Systematic screening matrix of mediated Mendelian randomization) as UC_SystematicMatrix
+  (Causal Relation Extraction from Literature) as UC_CausalExtraction
+  (Database Search) as UC_DatabaseSearch
+  (the Automatic MR Workflow Configuration) as UC_AutoWorkflow
+  (Database Manipulation) as UC_DatabaseManipulation
+  (Basic Configuration) as UC_BasicConfig
+  (Biomedical Literature Mining) as UC_BiomedLitMining
+  (Mendelian Randomization) as UC_MR
+}
+
+' Actor associations (from UMLAssociation links)
+User -- UC_QuickCheck
+User -- UC_Screening
+User -- UC_SystematicMatrix
+User -- UC_CausalExtraction
+User -- UC_DatabaseSearch
+
+Admin -- UC_AutoWorkflow
+Admin -- UC_BasicConfig
+Admin -- UC_DatabaseManipulation
+
+' Includes (from UMLInclude links)
+UC_QuickCheck ..> UC_MR : <<include>>
+UC_Screening ..> UC_MR : <<include>>
+UC_SystematicMatrix ..> UC_MR : <<include>>
+UC_SystematicMatrix ..> UC_BiomedLitMining : <<include>>
+UC_CausalExtraction ..> UC_BiomedLitMining : <<include>>
+UC_DatabaseSearch ..> UC_DatabaseManipulation : <<include>>
+
+@enduml
