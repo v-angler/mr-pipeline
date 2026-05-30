@@ -1,4 +1,4 @@
-@startuml mr-pipeline.puml
+@startuml use_case_diagram
 title mr-pipeline Use Case Diagram
 
 left to right direction

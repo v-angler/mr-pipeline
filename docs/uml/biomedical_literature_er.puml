@@ -1,0 +1,72 @@
+@startuml biomedical_literature_er
+title Biomedical Literature Database ER Diagram
+
+hide circle
+skinparam linetype ortho
+skinparam shadowing false
+
+entity "literature_records" as literature_records {
+  * id : INTEGER <<PK>>
+  --
+  * pmid : TEXT <<UNIQUE>>
+  * pmcid : TEXT <<UNIQUE>>
+  * doi : TEXT <<UNIQUE>>
+  title : TEXT
+  abstract : TEXT
+  available_text_level : TEXT
+  source_database : TEXT
+  journal : TEXT
+  publication_year : INTEGER
+  publication_date : TEXT
+  retrieved_at : TEXT
+  updated_at : TEXT
+}
+
+entity "literature_sections" as literature_sections {
+  * id : INTEGER <<PK>>
+  --
+  literature_id : INTEGER <<FK, INDEX>>
+  section_order : INTEGER <<INDEX>>
+  section_title : TEXT
+  section_text : TEXT
+  --
+  UNIQUE(literature_id, section_order)
+}
+
+entity "authors" as authors {
+  * id : INTEGER <<PK>>
+  --
+  * orcid : TEXT <<UNIQUE>>
+  last_name : TEXT
+  fore_name : TEXT
+  initials : TEXT
+  normalized_name : TEXT <<INDEX>>
+}
+
+entity "literature_authorships" as literature_authorships {
+  * id : INTEGER <<PK>>
+  --
+  literature_id : INTEGER <<FK, INDEX>>
+  author_id : INTEGER <<FK, INDEX>>
+  author_order : INTEGER <<INDEX>>
+  --
+  UNIQUE(literature_id, author_order)
+  UNIQUE(literature_id, author_id)
+}
+
+entity "literature_terms" as literature_terms {
+  * id : INTEGER <<PK>>
+  --
+  literature_id : INTEGER <<FK, INDEX>>
+  term_type : TEXT <<INDEX>>
+  term : TEXT
+  --
+  UNIQUE(literature_id, term_type, term)
+}
+
+literature_records ||--o{ literature_sections : contains
+literature_records ||--o{ literature_authorships : has
+authors ||--o{ literature_authorships : writes
+literature_records ||--o{ literature_terms : has
+
+@enduml
