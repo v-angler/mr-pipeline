@@ -8,6 +8,8 @@ MR pipeline.
 - `uml/use_case_diagram.puml`: project-level use case diagram.
 - `uml/biomedical_literature_activity.puml`: activity diagram for biomedical
   literature mining.
+- `uml/biomedical_literature_component.puml`: component diagram for the
+  biomedical literature mining notebook and `src/lit_mining` modules.
 - `uml/biomedical_literature_er.puml`: Crow's Foot ER diagram for the
   biomedical literature SQLite schema.
 
