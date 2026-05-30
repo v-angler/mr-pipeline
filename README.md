@@ -95,6 +95,20 @@ The pipeline consists of seven main stages:
 
 *(Installation instructions will be added as the project develops)*
 
+## Configuration
+
+The pipeline uses YAML configuration files:
+
+```bash
+cp config/local.example.yml config/local.yml
+```
+
+- `config/default.yml` contains project defaults and stable service settings such as API base URLs, retry settings, MR thresholds, and default pipeline behavior.
+- `config/local.yml` contains user-specific settings such as API tokens, email addresses, local paths, search queries, and run limits. This file is ignored by Git.
+- `config/local.example.yml` documents the user-editable settings and can be copied to create `config/local.yml`.
+
+Most users should only edit `config/local.yml`.
+
 ## Usage
 
 *(Usage examples will be added as the project develops)*

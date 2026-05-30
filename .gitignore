@@ -144,6 +144,10 @@ ENV/
 env.bak/
 venv.bak/
 
+# Local project configuration
+config/local.yml
+config/local.yaml
+
 # Spyder project settings
 .spyderproject
 .spyproject

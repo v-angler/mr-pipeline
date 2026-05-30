@@ -1,0 +1,88 @@
+project:
+  name: mr-pipeline
+  random_seed: 114514
+
+paths:
+  data_dir: data
+  raw_dir: data/raw
+  processed_dir: data/processed
+  results_dir: results
+  reports_dir: reports
+  cache_dir: .cache/mr-pipeline
+  database_url: sqlite:///data/pipeline.db
+
+logging:
+  level: INFO
+  file: logs/pipeline.log
+
+literature:
+  provider: pubmed
+  base_url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils
+  search_endpoint: esearch.fcgi
+  fetch_endpoint: efetch.fcgi
+  database: pubmed
+  retmode: xml
+  batch_size: 100
+  max_records: 500
+  timeout_seconds: 60
+  retries: 3
+  cache_results: true
+
+nlp:
+  model_name: dmis-lab/biobert-base-cased-v1.1
+  device: auto
+  batch_size: 16
+  min_entity_confidence: 0.75
+  entity_types:
+    - exposure
+    - outcome
+    - disease
+    - biomarker
+
+ontology:
+  enabled: true
+  provider: umls
+  cache_mappings: true
+  accepted_vocabularies:
+    - MESH
+    - SNOMEDCT_US
+    - HPO
+
+hypothesis:
+  min_cooccurrence_count: 2
+  min_score: 0.6
+  deduplicate: true
+  ranking_weights:
+    literature_support: 0.4
+    entity_confidence: 0.3
+    ontology_match: 0.3
+
+gwas:
+  provider: opengwas
+  base_url: https://api.opengwas.io/api
+  timeout_seconds: 60
+  retries: 3
+  population: EUR
+  cache_results: true
+
+mr:
+  methods:
+    - ivw
+    - mr_egger
+    - weighted_median
+  p_value_threshold: 0.05
+  min_instruments: 3
+  clump:
+    enabled: true
+    r2: 0.001
+    kb: 10000
+  harmonization:
+    action: 2
+    remove_palindromic: true
+
+reporting:
+  formats:
+    - html
+    - csv
+  include_plots: true
+  top_n_results: 50
