@@ -93,7 +93,18 @@ The pipeline consists of seven main stages:
 
 ## Installation
 
-*(Installation instructions will be added as the project develops)*
+Create the project environment from `environment.yml`:
+
+```bash
+conda env create -f environment.yml
+conda activate mr-pipeline
+```
+
+For notebook-based prototypes, register the environment as a Jupyter kernel:
+
+```bash
+python -m ipykernel install --user --name mr-pipeline --display-name "Python (mr-pipeline)"
+```
 
 ## Configuration
 

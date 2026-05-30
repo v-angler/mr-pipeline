@@ -1,0 +1,23 @@
+name: mr-pipeline
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.10
+  - pip
+  - biopython
+  - black
+  - click
+  - flake8
+  - ipykernel
+  - matplotlib
+  - mypy
+  - numpy
+  - pandas
+  - pytest
+  - pytest-cov
+  - pyyaml
+  - requests
+  - scipy
+  - seaborn
+  - sqlalchemy
