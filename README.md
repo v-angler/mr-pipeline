@@ -100,12 +100,6 @@ conda env create -f environment.yml
 conda activate mr-pipeline
 ```
 
-For notebook-based prototypes, register the environment as a Jupyter kernel:
-
-```bash
-python -m ipykernel install --user --name mr-pipeline --display-name "Python (mr-pipeline)"
-```
-
 ## Configuration
 
 The pipeline uses YAML configuration files:
@@ -115,14 +109,15 @@ cp config/local.example.yml config/local.yml
 ```
 
 - `config/default.yml` contains project defaults and stable service settings such as API base URLs, retry settings, MR thresholds, and default pipeline behavior.
-- `config/local.yml` contains user-specific settings such as API tokens, email addresses, local paths, search queries, and run limits. This file is ignored by Git.
+- `config/local.yml` contains user-specific settings such as API tokens, email addresses, local paths, and run limits. This file is ignored by Git.
 - `config/local.example.yml` documents the user-editable settings and can be copied to create `config/local.yml`.
 
 Most users should only edit `config/local.yml`.
 
 ## Usage
 
-*(Usage examples will be added as the project develops)*
+See [docs/getting_started.md](docs/getting_started.md) for notebook setup, NCBI
+configuration, literature retrieval, and local database browsing with Datasette.
 
 ## Expected Outcomes
 

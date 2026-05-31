@@ -8,6 +8,7 @@ dependencies:
   - biopython
   - black
   - click
+  - datasette
   - flake8
   - ipykernel
   - matplotlib

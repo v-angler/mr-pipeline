@@ -5,6 +5,8 @@ MR pipeline.
 
 ## Diagram Files
 
+- `getting_started.md`: local setup, NCBI configuration, literature retrieval,
+  and Datasette database browsing.
 - `uml/use_case_diagram.puml`: project-level use case diagram.
 - `uml/biomedical_literature_activity.puml`: activity diagram for biomedical
   literature mining.
