@@ -148,6 +148,17 @@ venv.bak/
 config/local.yml
 config/local.yaml
 
+# Local pipeline outputs
+data/
+logs/
+results/
+reports/
+.cache/
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+
 # Spyder project settings
 .spyderproject
 .spyproject
