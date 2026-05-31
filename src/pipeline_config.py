@@ -1,3 +1,5 @@
+"""Configuration loading helpers for the MR pipeline."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -25,6 +27,7 @@ def load_config(
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
+    """Read a YAML mapping from disk and reject missing or non-mapping files."""
     if not path.exists():
         raise FileNotFoundError(f"Configuration file not found: {path}")
 
@@ -38,6 +41,7 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge nested config dictionaries."""
     merged = dict(base)
 
     for key, value in override.items():

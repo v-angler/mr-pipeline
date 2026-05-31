@@ -1,1 +1,1 @@
-
+"""Hypothesis generation package placeholder."""

@@ -9,7 +9,6 @@ ai:
 literature:
   email: your.email@example.com
   ncbi_api_key: replace-me
-  query: mendelian randomization
   max_records: 500
 
 ontology:
