@@ -34,12 +34,12 @@ if (PMIDs found?) then (yes)
     endif
 
     :Standardize article metadata and text fields;
-    :Upsert literature record into database;
+    :Optionally upsert literature record into database;
   repeat while (More articles?) is (yes) not (no)
 
-  :Return retrieval summary;
+  :Return standardized literature records;
 else (no)
-  :Return no-result summary;
+  :Return empty literature record list;
 endif
 
 stop
