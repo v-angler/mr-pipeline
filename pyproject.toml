@@ -1,3 +1,9 @@
+[project]
+name = "mr-pipeline"
+version = "0.1.0"
+description = "Pipeline for Mendelian Randomization literature mining and analysis."
+requires-python = ">=3.10"
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
