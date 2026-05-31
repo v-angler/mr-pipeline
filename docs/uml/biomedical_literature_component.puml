@@ -13,7 +13,7 @@ skinparam component {
 }
 
 package "tests" as Tests {
-  component "literature_retrieval.ipynb" as Notebook
+  component "literature_retrieval.example.ipynb\ncopy to local notebook" as Notebook
 }
 
 package "src/lit_mining" as LitMining {

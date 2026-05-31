@@ -54,7 +54,17 @@ Management and copy the key into `literature.ncbi_api_key`.
 
 ## Literature Retrieval
 
-Open the notebook:
+Create a local notebook from the tracked template:
+
+```bash
+cp tests/literature_retrieval.example.ipynb tests/literature_retrieval.ipynb
+```
+
+Edit and run `tests/literature_retrieval.ipynb`, not the `.example.ipynb`
+template. The local notebook is ignored by Git so execution outputs, local
+paths, and credentials are not committed.
+
+Open the local notebook:
 
 ```text
 tests/literature_retrieval.ipynb

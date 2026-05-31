@@ -15,5 +15,9 @@ The notebooks should import that logic and act as thin interactive entry points.
 
 ## Current Notebooks
 
-- `literature_retrieval.ipynb`: interactive prototype for biomedical literature
-  retrieval from PubMed and PMC, with optional SQLite persistence.
+- `literature_retrieval.example.ipynb`: tracked template for biomedical
+  literature retrieval from PubMed and PMC, with optional SQLite persistence.
+
+Copy the template to `literature_retrieval.ipynb` for local runs. The local
+notebook is ignored by Git so execution outputs, paths, and credentials do not
+get committed.
