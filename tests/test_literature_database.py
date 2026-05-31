@@ -1,10 +1,6 @@
 from __future__ import annotations
 
 import sqlite3
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from lit_mining.database import initialize_literature_schema, upsert_literature_record
 from lit_mining.models import LiteratureAuthor, LiteratureRecord
