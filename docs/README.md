@@ -53,3 +53,8 @@ when needed.
 
 `pmcid` is optional because not every PubMed article has open-access PMC full
 text.
+
+`authors.orcid` is the only strong author deduplication key. Author names are
+kept for display and search, but names alone are not used to merge author rows
+because common names, transliteration differences, initials, and name-order
+variation can otherwise incorrectly combine distinct people.
