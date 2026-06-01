@@ -1,0 +1,59 @@
+@startuml exposure-outcome-activity
+title Stage 2: Exposure/Outcome Extraction Activity Diagram
+
+skinparam shadowing false
+
+start
+
+:Parse CLI arguments and config;
+
+if (Input source type?) then (database)
+  :Load literature records\nfrom SQLite tables;
+else (file)
+  :Load literature records\nfrom JSONL/CSV/Parquet file;
+endif
+
+:Validate Stage 2 input schema;
+
+if (Valid input records?) then (no)
+  :Write validation errors;
+  #red:Exit with error status;
+  stop
+endif
+
+:Create extraction run metadata;
+
+repeat
+  :Build text units from\ntitle, abstract, and sections;
+
+  if (Text available?) then (yes)
+    :Preprocess text units;
+    :Run biomedical NER;
+    :Normalize entity mentions\nto ontology concepts;
+    :Classify concepts as\nexposure-like, outcome-like, or other;
+
+    if (Exposure and outcome\ncandidates found?) then (yes)
+      :Extract candidate\nexposure-outcome relations;
+      :Attach evidence text, offsets,\nsection, and article provenance;
+      :Score confidence, directionality,\nand quality flags;
+      :Standardize candidate records;
+
+      if (Output target?) then (database)
+        :Upsert entities, concepts,\npairs, evidence, and run status;
+      else (file)
+        :Write candidates, evidence,\nand diagnostics to output files;
+      endif
+    else (no)
+      :Emit no-pair article status;
+    endif
+  else (no)
+    :Emit no-text article status;
+  endif
+
+repeat while (More records?) is (yes) not (no)
+
+:Write summary metrics and manifest;
+
+stop
+
+@enduml
