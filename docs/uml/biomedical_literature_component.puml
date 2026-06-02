@@ -19,8 +19,12 @@ package "tests" as Tests {
 package "src/lit_mining" as LitMining {
   component "retrieval.py\nretrieve_literature()" as Retrieval <<workflow>>
   component "entrez.py\nsearch_pubmed_ids()\nfetch_pubmed_xml()\nparse_pubmed_records()\nenrich_with_pmc_full_text()" as Entrez <<adapter>>
-  component "database.py\nconnect_database()\ninitialize_literature_schema()\nupsert_literature_record()" as Database <<persistence>>
   component "models.py\nLiteratureRecord\nLiteratureSection\nLiteratureAuthor\nLiteratureTerm" as Models <<models>>
+}
+
+package "src/storage" as Storage {
+  component "database.py\nconnect_database()\nsqlite_path_from_config()" as Database <<persistence>>
+  component "literature.py\ninitialize_literature_schema()\nupsert_literature_record()" as LiteratureStorage <<persistence>>
 }
 
 package "External Services" {
@@ -33,21 +37,25 @@ package "Local Storage" {
 
 Notebook -[hidden]right- Retrieval
 Retrieval -[hidden]down- Entrez
-Entrez -[hidden]down- Database
-Database -[hidden]down- Models
+Entrez -[hidden]down- Models
+Models -[hidden]right- LiteratureStorage
+LiteratureStorage -[hidden]down- Database
 Entrez -[hidden]right- NCBI
 Database -[hidden]right- SQLite
 
 Notebook --> Retrieval : calls
 
 Retrieval --> Entrez : calls
-Retrieval --> Database : persists through
+Retrieval --> Database : opens connection
+Retrieval --> LiteratureStorage : persists through
 Retrieval --> Models : returns
 
 Entrez --> NCBI : ESearch / EFetch
 Entrez --> Models : creates
 
 Database --> SQLite : reads / writes
-Database --> Models : stores
+LiteratureStorage --> Database : uses
+LiteratureStorage --> SQLite : stores
+LiteratureStorage --> Models : stores
 
 @enduml

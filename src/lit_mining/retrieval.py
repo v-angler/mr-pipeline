@@ -5,9 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable
 
-from .database import connect_database, initialize_literature_schema, upsert_literature_record
 from .entrez import enrich_with_pmc_full_text, fetch_pubmed_xml, parse_pubmed_records, search_pubmed_ids
 from .models import LiteratureRecord
+from storage.database import connect_database
+from storage.literature import initialize_literature_schema, upsert_literature_record
 
 
 def retrieve_literature(

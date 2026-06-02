@@ -8,11 +8,12 @@ from datetime import datetime, timezone
 
 @dataclass(frozen=True)
 class LiteratureSection:
-    """A parsed section from PMC full-text XML."""
+    """A parsed text section from PubMed or PMC XML."""
 
     title: str | None
     text: str
     order: int
+    section_type: str = "full_text"
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,6 @@ class LiteratureRecord:
     pmcid: str | None
     doi: str | None
     title: str
-    abstract: str | None
     available_text_level: str
     source_database: str
     journal: str | None = None

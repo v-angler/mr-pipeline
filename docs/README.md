@@ -11,7 +11,8 @@ MR pipeline.
 - `uml/biomedical_literature_activity.puml`: activity diagram for biomedical
   literature mining.
 - `uml/biomedical_literature_component.puml`: component diagram for the
-  biomedical literature mining notebook and `src/lit_mining` modules.
+  biomedical literature mining notebook, `src/lit_mining` modules, and shared
+  `src/storage` persistence helpers.
 - `uml/exposure_outcome_activity.puml`: activity diagram for Stage 2
   exposure/outcome extraction.
 - `uml/exposure_outcome_component.puml`: planned component diagram for Stage 2
@@ -54,6 +55,10 @@ In this convention, `id` is the primary key, while `pmid` and `pmcid` are unique
 fields.
 
 ## Biomedical Literature Storage Notes
+
+Shared database connection and literature persistence helpers live in
+`src/storage`. `src/lit_mining` is responsible for retrieval and parsing, while
+`src/storage/literature.py` owns the literature table schema and upsert logic.
 
 `literature_records` stores article-level metadata. Article text is not stored
 as article-level columns. PubMed abstracts and PMC body sections are both stored

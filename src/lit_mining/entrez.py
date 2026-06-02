@@ -88,6 +88,16 @@ def parse_pubmed_records(root: ET.Element) -> list[LiteratureRecord]:
         abstract_parts = [_element_text(part) for part in article.findall(".//Abstract/AbstractText")]
         abstract = "\n".join(part for part in abstract_parts if part) or None
         publication_year, publication_date = _publication_date(article)
+        sections = []
+        if abstract:
+            sections.append(
+                LiteratureSection(
+                    title="Abstract",
+                    text=abstract,
+                    order=1,
+                    section_type="abstract",
+                )
+            )
 
         records.append(
             LiteratureRecord(
@@ -95,12 +105,12 @@ def parse_pubmed_records(root: ET.Element) -> list[LiteratureRecord]:
                 pmcid=pmcid,
                 doi=doi.lower() if doi else None,
                 title=title,
-                abstract=abstract,
                 available_text_level="abstract",
                 source_database="pubmed",
                 journal=_clean_text(article.findtext(".//Journal/Title")),
                 publication_year=publication_year,
                 publication_date=publication_date,
+                sections=sections,
                 authors=_parse_pubmed_authors(article),
                 terms=_parse_pubmed_terms(article),
             )
@@ -133,7 +143,17 @@ def enrich_with_pmc_full_text(
     if not sections:
         return record
 
-    record.sections = sections
+    abstract_sections = [section for section in record.sections if section.section_type == "abstract"]
+    offset = len(abstract_sections)
+    record.sections = abstract_sections + [
+        LiteratureSection(
+            title=section.title,
+            text=section.text,
+            order=offset + index,
+            section_type=section.section_type,
+        )
+        for index, section in enumerate(sections, start=1)
+    ]
     record.available_text_level = "full_text"
     record.source_database = "pubmed_pmc"
     return record
@@ -333,6 +353,13 @@ def _parse_pmc_sections(root: ET.Element) -> list[LiteratureSection]:
         paragraph_texts = [_element_text(child) for child in _children_named(section, "p")]
         text = "\n".join(part for part in paragraph_texts if part)
         if text:
-            sections.append(LiteratureSection(title=title, text=text, order=len(sections) + 1))
+            sections.append(
+                LiteratureSection(
+                    title=title,
+                    text=text,
+                    order=len(sections) + 1,
+                    section_type="full_text",
+                )
+            )
 
     return sections

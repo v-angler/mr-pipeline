@@ -12,28 +12,32 @@ start
 :Return PMID list;
 
 if (PMIDs found?) then (yes)
-  :Fetch PubMed metadata and abstracts with EFetch;
+  :Fetch PubMed metadata\nand abstracts with EFetch;
 
   repeat
     :Read next PubMed article;
-    :Extract PMID, title, journal, year, DOI, and abstract;
+    :Extract article metadata\nand PubMed abstract text;
+
+    if (Abstract available?) then (yes)
+      :Create literature section\nsection_type = abstract;
+    endif
 
     if (PMC full text available?) then (yes)
       :Fetch PMC XML;
 
       if (PMC XML retrieved successfully?) then (yes)
-        :Parse full text sections;
-        :Set text source to full_text;
+        :Parse PMC body sections\nsection_type = full_text;
+        :Set available text level\nto full_text;
       else (no)
-        :Use PubMed abstract;
-        :Set text source to abstract;
+        :Keep abstract section only;
+        :Set available text level\nto abstract;
       endif
     else (no)
-      :Use PubMed abstract;
-      :Set text source to abstract;
+      :Keep abstract section only;
+      :Set available text level\nto abstract;
     endif
 
-    :Standardize article metadata and text fields;
+    :Standardize article metadata\nand literature sections;
     :Optionally upsert literature record into database;
   repeat while (More articles?) is (yes) not (no)
 
