@@ -7,6 +7,8 @@ MR pipeline.
 
 - `getting_started.md`: local setup, NCBI configuration, literature retrieval,
   and Datasette database browsing.
+- `../tests/exposure_outcome_extraction.example.ipynb`: smoke-test notebook for
+  Stage 2 database persistence using an injected fake extractor.
 - `uml/use_case_diagram.puml`: project-level use case diagram.
 - `uml/biomedical_literature_activity.puml`: activity diagram for biomedical
   literature mining.
@@ -100,6 +102,11 @@ and `cancelled`.
 Stage 2 persisted extraction runs operate on literature records already stored
 in the pipeline database. User-provided plain text is treated as transient input
 and should not create `extraction_runs` or extraction result rows.
+
+Stage 2 database extraction uses stored `literature_sections` as extraction
+text. Article titles are kept as metadata labels for provenance and display, but
+are not extracted as relation text. This keeps extraction grounded in abstract
+or full-text sections.
 
 TODO: Add a file import workflow that loads JSONL/CSV/Parquet literature inputs
 into the pipeline database before Stage 2 extraction.

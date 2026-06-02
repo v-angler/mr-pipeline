@@ -1,0 +1,287 @@
+"""SQLite persistence for exposure/outcome extraction."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from typing import Any
+
+from .models import ExtractionResult, TextUnit
+
+
+def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
+    """Create extraction metadata and result tables if they do not already exist."""
+    connection.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS extraction_configs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            method_type TEXT NOT NULL,
+            model_name TEXT,
+            config_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS extraction_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            config_id INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            finished_at TEXT,
+            record_count INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (config_id) REFERENCES extraction_configs(id) ON DELETE RESTRICT
+        );
+
+        CREATE TABLE IF NOT EXISTS extracted_entities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            extraction_run_id INTEGER NOT NULL,
+            section_id INTEGER NOT NULL,
+            entity_text TEXT NOT NULL,
+            normalized_name TEXT,
+            ontology_id TEXT,
+            ontology_source TEXT,
+            start_offset INTEGER NOT NULL,
+            end_offset INTEGER NOT NULL,
+            confidence REAL NOT NULL,
+            FOREIGN KEY (extraction_run_id) REFERENCES extraction_runs(id) ON DELETE CASCADE,
+            FOREIGN KEY (section_id) REFERENCES literature_sections(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS exposure_outcome_relations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            extraction_run_id INTEGER NOT NULL,
+            exposure_entity_id INTEGER NOT NULL,
+            outcome_entity_id INTEGER NOT NULL,
+            confidence REAL NOT NULL,
+            status TEXT NOT NULL,
+            FOREIGN KEY (extraction_run_id) REFERENCES extraction_runs(id) ON DELETE CASCADE,
+            FOREIGN KEY (exposure_entity_id) REFERENCES extracted_entities(id) ON DELETE CASCADE,
+            FOREIGN KEY (outcome_entity_id) REFERENCES extracted_entities(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS relation_evidence (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            relation_id INTEGER NOT NULL,
+            section_id INTEGER NOT NULL,
+            evidence_text TEXT NOT NULL,
+            start_offset INTEGER NOT NULL,
+            end_offset INTEGER NOT NULL,
+            FOREIGN KEY (relation_id) REFERENCES exposure_outcome_relations(id) ON DELETE CASCADE,
+            FOREIGN KEY (section_id) REFERENCES literature_sections(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_extraction_configs_method_type
+        ON extraction_configs(method_type);
+
+        CREATE INDEX IF NOT EXISTS idx_extraction_runs_config_id
+        ON extraction_runs(config_id);
+
+        CREATE INDEX IF NOT EXISTS idx_extraction_runs_status
+        ON extraction_runs(status);
+
+        CREATE INDEX IF NOT EXISTS idx_extracted_entities_run_id
+        ON extracted_entities(extraction_run_id);
+
+        CREATE INDEX IF NOT EXISTS idx_extracted_entities_section_id
+        ON extracted_entities(section_id);
+
+        CREATE INDEX IF NOT EXISTS idx_relations_run_id
+        ON exposure_outcome_relations(extraction_run_id);
+
+        CREATE INDEX IF NOT EXISTS idx_relations_exposure_entity_id
+        ON exposure_outcome_relations(exposure_entity_id);
+
+        CREATE INDEX IF NOT EXISTS idx_relations_outcome_entity_id
+        ON exposure_outcome_relations(outcome_entity_id);
+
+        CREATE INDEX IF NOT EXISTS idx_relations_status
+        ON exposure_outcome_relations(status);
+
+        CREATE INDEX IF NOT EXISTS idx_relation_evidence_relation_id
+        ON relation_evidence(relation_id);
+
+        CREATE INDEX IF NOT EXISTS idx_relation_evidence_section_id
+        ON relation_evidence(section_id);
+        """
+    )
+    connection.commit()
+
+
+def load_extraction_records(connection: sqlite3.Connection) -> list[TextUnit]:
+    """Load persisted literature sections as Stage 2 extraction text units."""
+    rows = connection.execute(
+        """
+        SELECT
+            literature_records.id,
+            literature_sections.id,
+            literature_records.title,
+            literature_sections.section_title,
+            literature_sections.section_text
+        FROM literature_records
+        JOIN literature_sections
+            ON literature_sections.literature_id = literature_records.id
+        ORDER BY literature_records.id, literature_sections.section_order
+        """
+    ).fetchall()
+    return [
+        TextUnit(
+            literature_id=int(row[0]),
+            section_id=int(row[1]),
+            label=_text_unit_label(row[2], row[3]),
+            text=row[4],
+        )
+        for row in rows
+        if row[4]
+    ]
+
+
+def create_extraction_run(
+    connection: sqlite3.Connection,
+    method_type: str,
+    config: dict[str, Any] | None = None,
+    record_count: int = 0,
+    model_name: str | None = None,
+) -> int:
+    """Create configuration and run metadata rows for a persisted extraction."""
+    now = datetime.now(timezone.utc).isoformat()
+    config_json = json.dumps(config or {}, sort_keys=True)
+    config_id = _find_or_create_extraction_config(
+        connection,
+        method_type=method_type,
+        model_name=model_name,
+        config_json=config_json,
+        created_at=now,
+    )
+    run_cursor = connection.execute(
+        """
+        INSERT INTO extraction_runs (config_id, status, started_at, record_count)
+        VALUES (?, ?, ?, ?)
+        """,
+        (config_id, "running", now, record_count),
+    )
+    connection.commit()
+    return int(run_cursor.lastrowid)
+
+
+def _find_or_create_extraction_config(
+    connection: sqlite3.Connection,
+    *,
+    method_type: str,
+    model_name: str | None,
+    config_json: str,
+    created_at: str,
+) -> int:
+    """Reuse an existing config row when the method settings are identical."""
+    row = connection.execute(
+        """
+        SELECT id
+        FROM extraction_configs
+        WHERE method_type = ?
+          AND model_name IS ?
+          AND config_json = ?
+        LIMIT 1
+        """,
+        (method_type, model_name, config_json),
+    ).fetchone()
+    if row:
+        return int(row[0])
+
+    cursor = connection.execute(
+        """
+        INSERT INTO extraction_configs (method_type, model_name, config_json, created_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        (method_type, model_name, config_json, created_at),
+    )
+    return int(cursor.lastrowid)
+
+
+def store_extraction_results(
+    connection: sqlite3.Connection,
+    run_id: int,
+    result: ExtractionResult,
+) -> None:
+    """Persist entity, relation, evidence rows and mark the run completed."""
+    for entity in result.entities:
+        if entity.text_unit.section_id is None:
+            raise ValueError("Persisted extracted entities require section provenance")
+        cursor = connection.execute(
+            """
+            INSERT INTO extracted_entities (
+                extraction_run_id, section_id, entity_text, normalized_name, ontology_id,
+                ontology_source, start_offset, end_offset, confidence
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                entity.text_unit.section_id,
+                entity.entity_text,
+                entity.normalized_name,
+                entity.ontology_id,
+                entity.ontology_source,
+                entity.start_offset,
+                entity.end_offset,
+                entity.confidence,
+            ),
+        )
+        entity.id = int(cursor.lastrowid)
+
+    for relation in result.relations:
+        if relation.exposure.id is None or relation.outcome.id is None:
+            raise ValueError("Persisted relations require persisted exposure and outcome entities")
+        cursor = connection.execute(
+            """
+            INSERT INTO exposure_outcome_relations (
+                extraction_run_id, exposure_entity_id, outcome_entity_id, confidence, status
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                relation.exposure.id,
+                relation.outcome.id,
+                relation.confidence,
+                relation.status,
+            ),
+        )
+        relation.id = int(cursor.lastrowid)
+
+    for evidence in result.evidence:
+        if evidence.relation.id is None or evidence.text_unit.section_id is None:
+            raise ValueError("Persisted relation evidence requires relation and section provenance")
+        cursor = connection.execute(
+            """
+            INSERT INTO relation_evidence (
+                relation_id, section_id, evidence_text, start_offset, end_offset
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                evidence.relation.id,
+                evidence.text_unit.section_id,
+                evidence.evidence_text,
+                evidence.start_offset,
+                evidence.end_offset,
+            ),
+        )
+        evidence.id = int(cursor.lastrowid)
+
+    finish_extraction_run(connection, run_id, result.status)
+
+
+def finish_extraction_run(connection: sqlite3.Connection, run_id: int, status: str) -> None:
+    """Update run completion status and finish time."""
+    connection.execute(
+        """
+        UPDATE extraction_runs
+        SET status = ?, finished_at = ?
+        WHERE id = ?
+        """,
+        (status, datetime.now(timezone.utc).isoformat(), run_id),
+    )
+    connection.commit()
+
+
+def _text_unit_label(title: str | None, section_title: str | None) -> str:
+    title_part = title or "untitled"
+    if section_title:
+        return f"{title_part}: {section_title}"
+    return title_part

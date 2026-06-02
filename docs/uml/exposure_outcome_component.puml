@@ -33,21 +33,28 @@ package "src/exposure_outcome/methods" as Methods {
   component "llm.py" as LLM <<planned>>
 }
 
+package "src/storage" as Storage {
+  component "database.py\nconnect_database()\nsqlite_path_from_config()" as SharedDatabase <<persistence>>
+}
+
 Entrypoint -[hidden]right- Extraction
 Extraction -[hidden]down- Extractors
 Extractors -[hidden]down- Database
 Database -[hidden]down- Models
-Database -[hidden]right- SQLite
+Database -[hidden]right- SharedDatabase
+SharedDatabase -[hidden]right- SQLite
 
 Entrypoint --> Extraction : calls / passes input
 
+Extraction --> SharedDatabase : opens default connection
 Extraction --> Database : loads / persists
 Extraction --> Extractors : extracts
 Extraction --> Models : returns
 
 Extractors --> Methods : dispatches
 Extractors --> Models : creates
-Database -left-> SQLite : persists
+Database -left-> SQLite : reads / writes
 Database --> Models : stores
+SharedDatabase --> SQLite : connects
 
 @enduml
