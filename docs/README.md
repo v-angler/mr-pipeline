@@ -12,12 +12,17 @@ MR pipeline.
   literature mining.
 - `uml/biomedical_literature_component.puml`: component diagram for the
   biomedical literature mining notebook and `src/lit_mining` modules.
-- `uml/biomedical_literature_er.puml`: Crow's Foot ER diagram for the
-  biomedical literature SQLite schema.
+- `uml/pipeline_database_er.puml`: Crow's Foot ER diagram for the planned
+  pipeline SQLite schema, including literature storage, extraction metadata,
+  and extraction results.
 
 ## ER Diagram Conventions
 
 The ER diagrams use a Crow's Foot style in PlantUML.
+
+`pipeline_database_er.puml` documents the planned database design. The current
+prototype implementation may still need schema and persistence changes to match
+the diagram.
 
 - Fields above `--` are table identifiers, usually primary keys.
 - `<<PK>>` marks a primary key.
@@ -46,10 +51,18 @@ fields.
 
 ## Biomedical Literature Storage Notes
 
-`literature_records` stores article-level metadata. Full text is not stored as a
-single article-level column. When PMC full text is available, parsed body
-sections are stored in `literature_sections` and can be joined or concatenated
-when needed.
+`literature_records` stores article-level metadata. Article text is not stored
+as article-level columns. PubMed abstracts and PMC body sections are both stored
+in `literature_sections` and can be joined or concatenated when needed.
+
+`literature_sections.section_type` identifies where each text section came
+from, such as `abstract` for PubMed abstracts or `full_text` for parsed PMC
+body sections. When PMC full text is unavailable, the PubMed abstract should be
+stored as an `abstract` section rather than an `introduction` section.
+
+Each stored `literature_records` row is expected to have at least one
+`literature_sections` row, usually the PubMed abstract section. PMC full-text
+sections are additional rows when available.
 
 `pmcid` is optional because not every PubMed article has open-access PMC full
 text.
@@ -58,3 +71,45 @@ text.
 kept for display and search, but names alone are not used to merge author rows
 because common names, transliteration differences, initials, and name-order
 variation can otherwise incorrectly combine distinct people.
+
+## Extraction Run Metadata Notes
+
+`extraction_configs` stores reusable Stage 2 extraction settings. `method_type`
+identifies the NLP approach, such as `rule_based`, `biobert`, or `llm`.
+`model_name` stores the concrete model name when the method uses one.
+
+`config_json` stores method-specific settings as text so different extraction
+methods can share one configuration table without polymorphic foreign keys.
+
+`extraction_runs` stores one row per Stage 2 exposure/outcome extraction run.
+It records which extraction config was used, run status, timing, and how many
+database literature records were processed.
+
+Suggested `extraction_runs.status` values are `running`, `completed`, `failed`,
+and `cancelled`.
+
+Stage 2 persisted extraction runs operate on literature records already stored
+in the pipeline database. User-provided plain text is treated as transient input
+and should not create `extraction_runs` or extraction result rows.
+
+TODO: Add a file import workflow that loads JSONL/CSV/Parquet literature inputs
+into the pipeline database before Stage 2 extraction.
+
+## Exposure/Outcome Extraction Notes
+
+`extracted_entities` stores individual entity mentions found during a Stage 2
+run. The same biomedical concept can appear multiple times across articles and
+sections, so this table stores mentions rather than a global concept catalog.
+
+`exposure_outcome_relations` stores candidate exposure/outcome pairs. Exposure
+and outcome are both references to `extracted_entities` because a stored entity
+mention can play either role in a candidate relation.
+
+Only directional pairs should be stored in `exposure_outcome_relations`. If a
+text span only shows that two entities co-occur, but does not provide enough
+evidence to identify which entity is the exposure and which is the outcome, the
+pair should not be recorded as a relation.
+
+`relation_evidence` stores the evidence text span that supports a candidate
+relation, along with section provenance. The source article can be reached
+through `literature_sections.literature_id`.

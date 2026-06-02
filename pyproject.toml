@@ -1,6 +1,6 @@
 [project]
 name = "mr-pipeline"
-version = "0.1.0"
+version = "0.1.1"
 description = "Pipeline for Mendelian Randomization literature mining and analysis."
 requires-python = ">=3.10"
 

@@ -5,13 +5,16 @@ skinparam shadowing false
 
 start
 
-:Parse CLI arguments and config;
+:Load runtime parameters and config;
 
-if (Input source type?) then (database)
+switch (Input source type?)
+case (database)
   :Load literature records\nfrom SQLite tables;
-else (file)
-  :Load literature records\nfrom JSONL/CSV/Parquet file;
-endif
+case (plain text)
+  :Read user-provided plain text;
+  :Create single text record\nfor extraction;
+  :Use transient output\nwithout database persistence;
+endswitch
 
 :Validate Stage 2 input schema;
 
@@ -21,27 +24,35 @@ if (Valid input records?) then (no)
   stop
 endif
 
-:Create extraction run metadata;
+if (Persist extraction run?) then (yes)
+  :Create extraction run metadata;
+else (no)
+  :Initialize transient\nextraction context;
+endif
 
 repeat
-  :Build text units from\ntitle, abstract, and sections;
+  :Build text units from\ntitle and stored text sections;
 
   if (Text available?) then (yes)
     :Preprocess text units;
     :Run biomedical NER;
     :Normalize entity mentions\nto ontology concepts;
-    :Classify concepts as\nexposure-like, outcome-like, or other;
+    :Identify exposure and outcome\nroles for candidate relations;
 
     if (Exposure and outcome\ncandidates found?) then (yes)
-      :Extract candidate\nexposure-outcome relations;
-      :Attach evidence text, offsets,\nsection, and article provenance;
-      :Score confidence, directionality,\nand quality flags;
+      fork
+        :Extract directional\nexposure-outcome relations;
+      fork again
+        :Attach evidence text,\noffsets, and provenance;
+      fork again
+        :Score confidence\nand quality flags;
+      end fork
       :Standardize candidate records;
 
-      if (Output target?) then (database)
-        :Upsert entities, concepts,\npairs, evidence, and run status;
-      else (file)
-        :Write candidates, evidence,\nand diagnostics to output files;
+      if (Persist extraction run?) then (yes)
+        :Upsert entities, relations,\nevidence, and run status;
+      else (no)
+        :Return candidates and evidence\nwithout persistence;
       endif
     else (no)
       :Emit no-pair article status;
@@ -52,7 +63,11 @@ repeat
 
 repeat while (More records?) is (yes) not (no)
 
-:Write summary metrics and manifest;
+if (Persist extraction run?) then (yes)
+  :Write summary metrics and manifest;
+else (no)
+  :Return transient extraction summary;
+endif
 
 stop
 
