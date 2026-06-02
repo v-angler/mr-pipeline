@@ -12,6 +12,10 @@ MR pipeline.
   literature mining.
 - `uml/biomedical_literature_component.puml`: component diagram for the
   biomedical literature mining notebook and `src/lit_mining` modules.
+- `uml/exposure_outcome_activity.puml`: activity diagram for Stage 2
+  exposure/outcome extraction.
+- `uml/exposure_outcome_component.puml`: planned component diagram for Stage 2
+  exposure/outcome extraction.
 - `uml/pipeline_database_er.puml`: Crow's Foot ER diagram for the planned
   pipeline SQLite schema, including literature storage, extraction metadata,
   and extraction results.
