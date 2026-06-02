@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+import sqlite3
+
+from exposure_outcome import extract_exposure_outcome_relations
+from exposure_outcome.database import initialize_extraction_schema, store_extraction_results
+from exposure_outcome.models import (
+    ExtractedEntity,
+    ExtractionResult,
+    ExposureOutcomeRelation,
+    RelationEvidence,
+    TextUnit,
+)
+from lit_mining.models import LiteratureRecord, LiteratureSection
+from storage.literature import initialize_literature_schema, upsert_literature_record
+
+
+def test_plain_text_extraction_is_transient():
+    result = extract_exposure_outcome_relations(
+        plain_text="High LDL cholesterol is associated with coronary artery disease.",
+        method_type="fake_method",
+        extractor=_fake_extractor,
+        persist=False,
+    )
+
+    assert result.run_id is None
+    assert len(result.relations) == 1
+    assert result.relations[0].exposure.entity_text == "Fake exposure"
+    assert result.relations[0].outcome.entity_text == "Fake outcome"
+
+
+def test_database_extraction_persists_results():
+    connection = _connection_with_record("1", "Smoking increases lung cancer risk.")
+
+    result = extract_exposure_outcome_relations(
+        connection,
+        method_type="fake_method",
+        extractor=_fake_extractor,
+    )
+
+    assert result.run_id is not None
+    assert connection.execute("SELECT COUNT(*) FROM extraction_runs").fetchone()[0] == 1
+    assert connection.execute("SELECT status FROM extraction_runs").fetchone()[0] == "completed"
+    assert connection.execute("SELECT COUNT(*) FROM extracted_entities").fetchone()[0] == 2
+    assert connection.execute("SELECT COUNT(*) FROM exposure_outcome_relations").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM relation_evidence").fetchone()[0] == 1
+
+
+def test_database_extraction_accepts_injected_extractor():
+    connection = _connection_with_record("fake", "The fake method controls this output.")
+
+    result = extract_exposure_outcome_relations(
+        connection,
+        method_type="fake_method",
+        extractor=_fake_extractor,
+    )
+
+    assert result.run_id is not None
+    assert result.relations[0].exposure.entity_text == "Fake exposure"
+    assert result.relations[0].outcome.entity_text == "Fake outcome"
+    assert connection.execute("SELECT COUNT(*) FROM extracted_entities").fetchone()[0] == 2
+    assert connection.execute("SELECT COUNT(*) FROM exposure_outcome_relations").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM relation_evidence").fetchone()[0] == 1
+
+
+def test_database_extraction_uses_default_config_when_connection_is_missing(tmp_path):
+    database_path = tmp_path / "pipeline.db"
+    config = {"paths": {"database_url": f"sqlite:///{database_path}"}}
+    connection = sqlite3.connect(database_path)
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_literature_schema(connection)
+    upsert_literature_record(
+        connection,
+        LiteratureRecord(
+            pmid="2",
+            pmcid=None,
+            doi=None,
+            title="Article 2",
+            available_text_level="abstract",
+            source_database="pubmed",
+            sections=[
+                LiteratureSection(
+                    title="Abstract",
+                    text="Alcohol consumption increases blood pressure.",
+                    order=1,
+                    section_type="abstract",
+                )
+            ],
+        ),
+    )
+    connection.close()
+
+    result = extract_exposure_outcome_relations(
+        config=config,
+        method_type="fake_method",
+        extractor=_fake_extractor,
+    )
+
+    assert result.run_id is not None
+    with sqlite3.connect(database_path) as check_connection:
+        assert check_connection.execute("SELECT COUNT(*) FROM extraction_runs").fetchone()[0] == 1
+        assert check_connection.execute("SELECT COUNT(*) FROM exposure_outcome_relations").fetchone()[0] == 1
+
+
+def test_database_extraction_without_persistence_does_not_create_run_metadata():
+    connection = _connection_with_record("3", "Coffee consumption decreases fatigue.")
+
+    result = extract_exposure_outcome_relations(
+        connection,
+        method_type="fake_method",
+        extractor=_fake_extractor,
+        persist=False,
+    )
+
+    assert result.run_id is None
+    assert len(result.relations) == 1
+    assert connection.execute("SELECT COUNT(*) FROM extraction_runs").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM extraction_configs").fetchone()[0] == 0
+
+
+def test_extraction_config_is_reused_for_identical_settings():
+    connection = _connection_with_record("4", "Air pollution increases asthma risk.")
+
+    first = extract_exposure_outcome_relations(
+        connection,
+        method_type="fake_method",
+        extractor=_fake_extractor,
+        extraction_config={"min_confidence": 0.5},
+    )
+    second = extract_exposure_outcome_relations(
+        connection,
+        method_type="fake_method",
+        extractor=_fake_extractor,
+        extraction_config={"min_confidence": 0.5},
+    )
+
+    assert first.run_id != second.run_id
+    assert connection.execute("SELECT COUNT(*) FROM extraction_runs").fetchone()[0] == 2
+    assert connection.execute("SELECT COUNT(*) FROM extraction_configs").fetchone()[0] == 1
+
+
+def test_persisted_entities_require_section_provenance():
+    connection = sqlite3.connect(":memory:")
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_literature_schema(connection)
+    initialize_extraction_schema(connection)
+    text_unit = TextUnit(literature_id=None, section_id=None, label="missing section", text="A increases B.")
+    result = ExtractionResult(
+        run_id=1,
+        entities=[
+            ExtractedEntity(
+                entity_text="A",
+                normalized_name="a",
+                ontology_id=None,
+                ontology_source=None,
+                start_offset=0,
+                end_offset=1,
+                confidence=0.9,
+                text_unit=text_unit,
+            )
+        ],
+    )
+
+    try:
+        store_extraction_results(connection, 1, result)
+    except ValueError as error:
+        assert "section provenance" in str(error)
+    else:
+        raise AssertionError("Expected missing section provenance to fail")
+
+
+def _connection_with_record(pmid: str, section_text: str) -> sqlite3.Connection:
+    connection = sqlite3.connect(":memory:")
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_literature_schema(connection)
+    initialize_extraction_schema(connection)
+    upsert_literature_record(
+        connection,
+        LiteratureRecord(
+            pmid=pmid,
+            pmcid=None,
+            doi=None,
+            title=f"Article {pmid}",
+            available_text_level="abstract",
+            source_database="pubmed",
+            sections=[
+                LiteratureSection(
+                    title="Abstract",
+                    text=section_text,
+                    order=1,
+                    section_type="abstract",
+                )
+            ],
+        ),
+    )
+    return connection
+
+
+def _fake_extractor(text_units: list[TextUnit], config=None) -> ExtractionResult:
+    unit = text_units[0]
+    exposure = ExtractedEntity(
+        entity_text="Fake exposure",
+        normalized_name="fake exposure",
+        ontology_id=None,
+        ontology_source=None,
+        start_offset=0,
+        end_offset=13,
+        confidence=0.99,
+        text_unit=unit,
+    )
+    outcome = ExtractedEntity(
+        entity_text="Fake outcome",
+        normalized_name="fake outcome",
+        ontology_id=None,
+        ontology_source=None,
+        start_offset=17,
+        end_offset=29,
+        confidence=0.98,
+        text_unit=unit,
+    )
+    relation = ExposureOutcomeRelation(exposure=exposure, outcome=outcome, confidence=0.97)
+    evidence = RelationEvidence(
+        relation=relation,
+        text_unit=unit,
+        evidence_text=unit.text,
+        start_offset=0,
+        end_offset=len(unit.text),
+    )
+    return ExtractionResult(
+        run_id=None,
+        entities=[exposure, outcome],
+        relations=[relation],
+        evidence=[evidence],
+    )

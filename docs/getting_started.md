@@ -82,6 +82,23 @@ RUN_NETWORK = True
 The notebook saves standardized records to `data/pipeline.db` when
 `SAVE_TO_DATABASE` is enabled.
 
+## Exposure/Outcome Smoke Test
+
+Create a local Stage 2 smoke-test notebook from the tracked template:
+
+```bash
+cp tests/exposure_outcome_extraction.example.ipynb tests/exposure_outcome_extraction.ipynb
+```
+
+Edit and run `tests/exposure_outcome_extraction.ipynb`, not the
+`.example.ipynb` template. The local notebook is ignored by Git so execution
+outputs and local paths are not committed.
+
+This notebook uses a fake extractor to exercise the Stage 2 adapter and
+database persistence flow before a real extraction method is finalized. It
+writes a test database to `data/tests/exposure_outcome_example.db`, leaving
+`data/pipeline.db` unchanged.
+
 ## Database Browsing
 
 After records have been saved to `data/pipeline.db`, inspect the database with
@@ -93,3 +110,9 @@ datasette data/pipeline.db
 
 Datasette starts a local web interface for browsing tables, filtering records,
 and running SQL queries against the generated SQLite database.
+
+To inspect the Stage 2 smoke-test database, run:
+
+```bash
+datasette data/tests/exposure_outcome_example.db
+```

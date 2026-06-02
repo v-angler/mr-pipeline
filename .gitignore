@@ -78,6 +78,7 @@ target/
 # Jupyter Notebook
 .ipynb_checkpoints
 tests/literature_retrieval.ipynb
+tests/exposure_outcome_extraction.ipynb
 
 # IPython
 profile_default/
