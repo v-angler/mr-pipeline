@@ -23,14 +23,21 @@ package "Input Sources" {
 package "src/exposure_outcome" as ExposureOutcome {
   component "extraction.py\nextract_exposure_outcome_relations()" as Extraction <<workflow>>
   component "extractors.py\nselect_extractor()\nrun_extractor()" as Extractors <<adapter>>
+  component "normalizers.py\nselect_normalizer()\nrun_normalizer()" as Normalizers <<adapter>>
   component "database.py\nload_extraction_records()\ncreate_extraction_run()\nstore_extraction_results()" as Database <<persistence>>
   component "models.py\nExtractionRun\nExtractedEntity\nExposureOutcomeRelation\nRelationEvidence" as Models <<models>>
 }
 
 package "src/exposure_outcome/methods" as Methods {
-  component "rule_based.py" as RuleBased <<planned>>
+  component "rule_based.py" as RuleBased <<baseline>>
   component "transformer.py" as Transformer <<planned>>
   component "llm.py" as LLM <<planned>>
+}
+
+package "src/exposure_outcome/normalization_methods" as NormalizationMethods {
+  component "noop.py" as NoopNormalizer <<baseline>>
+  component "gilda.py" as GildaNormalizer <<planned>>
+  component "quickumls.py" as QuickUMLSNormalizer <<planned>>
 }
 
 package "src/storage" as Storage {
@@ -39,7 +46,8 @@ package "src/storage" as Storage {
 
 Entrypoint -[hidden]right- Extraction
 Extraction -[hidden]down- Extractors
-Extractors -[hidden]down- Database
+Extractors -[hidden]down- Normalizers
+Normalizers -[hidden]down- Database
 Database -[hidden]down- Models
 Database -[hidden]right- SharedDatabase
 SharedDatabase -[hidden]right- SQLite
@@ -49,10 +57,13 @@ Entrypoint --> Extraction : calls / passes input
 Extraction --> SharedDatabase : opens default connection
 Extraction --> Database : loads / persists
 Extraction --> Extractors : extracts
+Extraction --> Normalizers : normalizes entities
 Extraction --> Models : returns
 
 Extractors --> Methods : dispatches
 Extractors --> Models : creates
+Normalizers --> NormalizationMethods : dispatches
+Normalizers --> Models : updates entities
 Database -left-> SQLite : reads / writes
 Database --> Models : stores
 SharedDatabase --> SQLite : connects

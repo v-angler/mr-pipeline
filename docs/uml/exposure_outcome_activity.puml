@@ -36,7 +36,6 @@ repeat
   if (Text available?) then (yes)
     :Preprocess text units;
     :Run biomedical NER;
-    :Normalize entity mentions\nto ontology concepts;
     :Identify exposure and outcome\nroles for candidate relations;
 
     if (Exposure and outcome\ncandidates found?) then (yes)
@@ -48,6 +47,14 @@ repeat
         :Score confidence\nand quality flags;
       end fork
       :Standardize candidate records;
+
+      if (Normalize extracted entities?) then (yes)
+        :Select entity normalizer;
+        :Send entity_text and evidence_text\nto selected normalizer;
+        :Update normalized_name,\nontology_source, and ontology_id;
+      else (no)
+        :Keep method-provided\nnormalization values;
+      endif
 
       if (Persist extraction run?) then (yes)
         :Upsert entities, relations,\nevidence, and run status;
