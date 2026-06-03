@@ -125,12 +125,12 @@ def test_rule_based_default_terms_cover_example_probiotic_statement():
     result = extract([unit])
 
     relation_pairs = {
-        (relation.exposure.normalized_name, relation.outcome.normalized_name)
+        (relation.exposure.entity_text.lower(), relation.outcome.entity_text.lower())
         for relation in result.relations
     }
     assert ("lactobacillus fermentum gr-3", "uric acid dysregulation") in relation_pairs
     assert {
         relation.effect_sign
         for relation in result.relations
-        if relation.outcome.normalized_name == "uric acid dysregulation"
+        if relation.outcome.entity_text.lower() == "uric acid dysregulation"
     } == {"negative"}

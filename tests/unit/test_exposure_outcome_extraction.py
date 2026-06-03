@@ -3,8 +3,9 @@ from __future__ import annotations
 import sqlite3
 
 from exposure_outcome import extract_exposure_outcome_relations
-from exposure_outcome.database import initialize_extraction_schema, store_extraction_results
+from exposure_outcome.database import create_extraction_run, initialize_extraction_schema, store_extraction_results
 from exposure_outcome.models import (
+    EntityNormalization,
     ExtractedEntity,
     ExtractionResult,
     ExposureOutcomeRelation,
@@ -151,9 +152,6 @@ def test_persisted_entities_require_section_provenance():
         entities=[
             ExtractedEntity(
                 entity_text="A",
-                normalized_name="a",
-                ontology_id=None,
-                ontology_source=None,
                 start_offset=0,
                 end_offset=1,
                 confidence=0.9,
@@ -194,6 +192,60 @@ def test_initialize_extraction_schema_adds_missing_effect_sign_column():
     assert "effect_sign" in columns
 
 
+def test_store_extraction_results_persists_entity_normalizations():
+    connection = _connection_with_record("normalization", "Obesity increases blood pressure.")
+    run_id = create_extraction_run(connection, method_type="fake_method", record_count=1)
+    literature_id, section_id = connection.execute(
+        """
+        SELECT literature_records.id, literature_sections.id
+        FROM literature_records
+        JOIN literature_sections
+            ON literature_sections.literature_id = literature_records.id
+        """
+    ).fetchone()
+    text_unit = TextUnit(
+        literature_id=literature_id,
+        section_id=section_id,
+        label="abstract",
+        text="Obesity increases blood pressure.",
+    )
+    entity = ExtractedEntity(
+        entity_text="Obesity",
+        start_offset=0,
+        end_offset=7,
+        confidence=0.9,
+        text_unit=text_unit,
+    )
+    result = ExtractionResult(
+        run_id=run_id,
+        entities=[entity],
+        normalizations=[
+            EntityNormalization(
+                entity=entity,
+                normalizer_name="gilda",
+                normalizer_version="1.6.0",
+                matched_text="obesity",
+                normalized_name="obesity",
+                ontology_source="DOID",
+                ontology_id="DOID:9970",
+                score=0.78,
+                match_status="accepted",
+            )
+        ],
+    )
+
+    store_extraction_results(connection, run_id, result)
+
+    assert connection.execute("SELECT COUNT(*) FROM entity_normalizations").fetchone()[0] == 1
+    row = connection.execute(
+        """
+        SELECT normalizer_name, matched_text, ontology_source, ontology_id, match_status
+        FROM entity_normalizations
+        """
+    ).fetchone()
+    assert row == ("gilda", "obesity", "DOID", "DOID:9970", "accepted")
+
+
 def _connection_with_record(pmid: str, section_text: str) -> sqlite3.Connection:
     connection = sqlite3.connect(":memory:")
     connection.execute("PRAGMA foreign_keys = ON")
@@ -225,9 +277,6 @@ def _fake_extractor(text_units: list[TextUnit], config=None) -> ExtractionResult
     unit = text_units[0]
     exposure = ExtractedEntity(
         entity_text="Fake exposure",
-        normalized_name="fake exposure",
-        ontology_id=None,
-        ontology_source=None,
         start_offset=0,
         end_offset=13,
         confidence=0.99,
@@ -235,9 +284,6 @@ def _fake_extractor(text_units: list[TextUnit], config=None) -> ExtractionResult
     )
     outcome = ExtractedEntity(
         entity_text="Fake outcome",
-        normalized_name="fake outcome",
-        ontology_id=None,
-        ontology_source=None,
         start_offset=17,
         end_offset=29,
         confidence=0.98,
