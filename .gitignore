@@ -79,6 +79,7 @@ target/
 .ipynb_checkpoints
 tests/literature_retrieval.ipynb
 tests/exposure_outcome_extraction.ipynb
+tests/exposure_outcome_rule_based_database.ipynb
 
 # IPython
 profile_default/

@@ -43,6 +43,7 @@ def test_database_extraction_persists_results():
     assert connection.execute("SELECT status FROM extraction_runs").fetchone()[0] == "completed"
     assert connection.execute("SELECT COUNT(*) FROM extracted_entities").fetchone()[0] == 2
     assert connection.execute("SELECT COUNT(*) FROM exposure_outcome_relations").fetchone()[0] == 1
+    assert connection.execute("SELECT effect_sign FROM exposure_outcome_relations").fetchone()[0] == "unknown"
     assert connection.execute("SELECT COUNT(*) FROM relation_evidence").fetchone()[0] == 1
 
 
@@ -167,6 +168,30 @@ def test_persisted_entities_require_section_provenance():
         assert "section provenance" in str(error)
     else:
         raise AssertionError("Expected missing section provenance to fail")
+
+
+def test_initialize_extraction_schema_adds_missing_effect_sign_column():
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        """
+        CREATE TABLE exposure_outcome_relations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            extraction_run_id INTEGER NOT NULL,
+            exposure_entity_id INTEGER NOT NULL,
+            outcome_entity_id INTEGER NOT NULL,
+            confidence REAL NOT NULL,
+            status TEXT NOT NULL
+        )
+        """
+    )
+
+    initialize_extraction_schema(connection)
+
+    columns = {
+        row[1]
+        for row in connection.execute("PRAGMA table_info(exposure_outcome_relations)").fetchall()
+    }
+    assert "effect_sign" in columns
 
 
 def _connection_with_record(pmid: str, section_text: str) -> sqlite3.Connection:

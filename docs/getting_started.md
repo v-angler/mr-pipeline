@@ -99,6 +99,20 @@ database persistence flow before a real extraction method is finalized. It
 writes a test database to `data/tests/exposure_outcome_example.db`, leaving
 `data/pipeline.db` unchanged.
 
+## Rule-Based Database Extraction
+
+After the literature retrieval notebook has written records to
+`data/pipeline.db`, create a local rule-based Stage 2 notebook:
+
+```bash
+cp tests/exposure_outcome_rule_based_database.example.ipynb tests/exposure_outcome_rule_based_database.ipynb
+```
+
+Run `tests/exposure_outcome_rule_based_database.ipynb` to read stored
+`literature_sections`, apply the real `rule_based` extractor, and persist
+entities, relations, evidence, and run metadata back to the same database.
+Repeated runs create new `extraction_runs` rows.
+
 ## Database Browsing
 
 After records have been saved to `data/pipeline.db`, inspect the database with

@@ -104,6 +104,7 @@ entity "exposure_outcome_relations" as exposure_outcome_relations {
   exposure_entity_id : INTEGER <<FK, INDEX>>
   outcome_entity_id : INTEGER <<FK, INDEX>>
   confidence : REAL
+  effect_sign : TEXT
   status : TEXT <<INDEX>>
 }
 

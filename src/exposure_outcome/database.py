@@ -53,6 +53,7 @@ def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
             exposure_entity_id INTEGER NOT NULL,
             outcome_entity_id INTEGER NOT NULL,
             confidence REAL NOT NULL,
+            effect_sign TEXT NOT NULL DEFAULT 'unknown',
             status TEXT NOT NULL,
             FOREIGN KEY (extraction_run_id) REFERENCES extraction_runs(id) ON DELETE CASCADE,
             FOREIGN KEY (exposure_entity_id) REFERENCES extracted_entities(id) ON DELETE CASCADE,
@@ -103,6 +104,12 @@ def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_relation_evidence_section_id
         ON relation_evidence(section_id);
         """
+    )
+    _ensure_column(
+        connection,
+        table_name="exposure_outcome_relations",
+        column_name="effect_sign",
+        column_definition="TEXT NOT NULL DEFAULT 'unknown'",
     )
     connection.commit()
 
@@ -232,14 +239,16 @@ def store_extraction_results(
         cursor = connection.execute(
             """
             INSERT INTO exposure_outcome_relations (
-                extraction_run_id, exposure_entity_id, outcome_entity_id, confidence, status
-            ) VALUES (?, ?, ?, ?, ?)
+                extraction_run_id, exposure_entity_id, outcome_entity_id,
+                confidence, effect_sign, status
+            ) VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 run_id,
                 relation.exposure.id,
                 relation.outcome.id,
                 relation.confidence,
+                relation.effect_sign,
                 relation.status,
             ),
         )
@@ -278,6 +287,24 @@ def finish_extraction_run(connection: sqlite3.Connection, run_id: int, status: s
         (status, datetime.now(timezone.utc).isoformat(), run_id),
     )
     connection.commit()
+
+
+def _ensure_column(
+    connection: sqlite3.Connection,
+    *,
+    table_name: str,
+    column_name: str,
+    column_definition: str,
+) -> None:
+    """Add a column when an existing local SQLite table predates the schema."""
+    columns = {
+        row[1]
+        for row in connection.execute(f"PRAGMA table_info({table_name})").fetchall()
+    }
+    if column_name not in columns:
+        connection.execute(
+            f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_definition}"
+        )
 
 
 def _text_unit_label(title: str | None, section_title: str | None) -> str:

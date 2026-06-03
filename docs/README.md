@@ -121,6 +121,12 @@ sections, so this table stores mentions rather than a global concept catalog.
 and outcome are both references to `extracted_entities` because a stored entity
 mention can play either role in a candidate relation.
 
+`effect_sign` stores whether the evidence says the exposure increases the
+outcome (`positive`), decreases the outcome (`negative`), or only supports a
+directional relation without a clear positive/negative sign (`unknown`).
+`status` is separate: it records review/workflow state such as `candidate`,
+not the biological effect direction.
+
 Only directional pairs should be stored in `exposure_outcome_relations`. If a
 text span only shows that two entities co-occur, but does not provide enough
 evidence to identify which entity is the exposure and which is the outcome, the

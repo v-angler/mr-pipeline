@@ -1,0 +1,50 @@
+@startuml exposure-outcome-rule-based-activity
+title Rule-Based Exposure/Outcome Extraction Activity Diagram
+
+skinparam shadowing false
+
+start
+
+:Receive extraction records\nwith section text and provenance;
+:Load configured/default\nexposure and outcome term lists;
+:Load directional trigger patterns;
+
+repeat
+  :Select next extraction record;
+
+  if (Section text available?) then (yes)
+    :Prepare source text for matching\nwithout changing stored offsets;
+    :Split section text\ninto sentence spans;
+
+    repeat
+      :Select next sentence span;
+      :Match exposure candidate terms;
+      :Match outcome candidate terms;
+      :Match directional trigger patterns;
+
+      if (Exposure, outcome, and trigger\nfound in the sentence?) then (yes)
+        if (Trigger gives a clear\nexposure -> outcome direction?) then (yes)
+          :Create or reuse exposure entity mention;
+          :Create or reuse outcome entity mention;
+          :Create exposure-outcome relation\nif pair was not already seen;
+          :Attach sentence evidence text,\noffsets, section, and article provenance;
+          :Assign baseline confidence\nand effect sign;
+        else (no)
+          :Skip ambiguous co-occurrence;
+        endif
+      else (no)
+        :Skip sentence;
+      endif
+
+    repeat while (More sentence spans?) is (yes) not (no)
+    else (no)
+      :Skip extraction record;
+    endif
+
+repeat while (More extraction records?) is (yes) not (no)
+
+:Return deduplicated extracted entities,\nrelations, and evidence;
+
+stop
+
+@enduml

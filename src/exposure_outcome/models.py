@@ -49,6 +49,7 @@ class ExposureOutcomeRelation:
     exposure: ExtractedEntity
     outcome: ExtractedEntity
     confidence: float
+    effect_sign: str = "unknown"
     status: str = "candidate"
     id: int | None = None
 
