@@ -18,6 +18,21 @@ class ExtractionRun:
 
 
 @dataclass(frozen=True)
+class NormalizationRun:
+    """Metadata for one persisted entity normalization run."""
+
+    id: int
+    extraction_run_id: int | None
+    method_type: str
+    normalizer_name: str
+    normalizer_version: str | None
+    status: str
+    started_at: str
+    finished_at: str | None
+    entity_count: int
+
+
+@dataclass(frozen=True)
 class TextUnit:
     """A text span used as extraction input."""
 

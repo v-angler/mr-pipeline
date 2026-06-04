@@ -10,6 +10,8 @@ from pipeline_config import load_config
 from storage.database import connect_database
 
 from .database import (
+    create_normalization_run,
+    finish_normalization_run,
     initialize_extraction_schema,
     latest_extraction_run_id,
     load_entities_for_normalization,
@@ -81,14 +83,40 @@ def _normalize_from_database(
         return []
 
     targets = load_entities_for_normalization(connection, selected_run_id)
-    normalizations = run_normalizer(
-        targets,
-        method_type=method_type,
-        config=normalization_config,
-        normalizer=normalizer,
-    )
-
+    normalization_run_id = None
     if persist:
-        store_entity_normalizations(connection, normalizations)
+        normalization_run_id = create_normalization_run(
+            connection,
+            extraction_run_id=selected_run_id,
+            method_type=method_type,
+            config=normalization_config,
+            entity_count=len(targets),
+        )
+
+    try:
+        normalizations = run_normalizer(
+            targets,
+            method_type=method_type,
+            config=normalization_config,
+            normalizer=normalizer,
+        )
+    except Exception:
+        if normalization_run_id is not None:
+            finish_normalization_run(connection, normalization_run_id, status="failed")
+        raise
+
+    normalizer_name = normalizations[0].normalizer_name if normalizations else method_type
+    normalizer_version = normalizations[0].normalizer_version if normalizations else None
+
+    if normalization_run_id is not None:
+        store_entity_normalizations(connection, normalizations, normalization_run_id)
+        finish_normalization_run(
+            connection,
+            normalization_run_id,
+            status="completed",
+            normalizer_name=normalizer_name,
+            normalizer_version=normalizer_version,
+            entity_count=len(normalizations),
+        )
 
     return normalizations

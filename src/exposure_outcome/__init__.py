@@ -9,6 +9,7 @@ from .models import (
     ExtractionResult,
     ExtractionRun,
     ExposureOutcomeRelation,
+    NormalizationRun,
     RelationEvidence,
     TextUnit,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "ExtractionResult",
     "ExtractionRun",
     "ExposureOutcomeRelation",
+    "NormalizationRun",
     "RelationEvidence",
     "TextUnit",
     "extract_exposure_outcome_relations",

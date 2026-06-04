@@ -46,6 +46,42 @@ def test_database_extraction_persists_results():
     assert connection.execute("SELECT COUNT(*) FROM exposure_outcome_relations").fetchone()[0] == 1
     assert connection.execute("SELECT effect_sign FROM exposure_outcome_relations").fetchone()[0] == "unknown"
     assert connection.execute("SELECT COUNT(*) FROM relation_evidence").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM normalization_runs").fetchone()[0] == 0
+
+
+def test_database_extraction_can_optionally_normalize_entities():
+    connection = _connection_with_record("normalize", "Smoking increases lung cancer risk.")
+
+    result = extract_exposure_outcome_relations(
+        connection,
+        method_type="fake_method",
+        extractor=_fake_extractor,
+        normalize_entities=True,
+        normalization_method_type="fake_normalizer",
+        normalization_config={"accept_score": 0.8},
+        normalizer=_fake_normalizer,
+    )
+
+    assert result.run_id is not None
+    assert len(result.normalizations) == 2
+    assert connection.execute("SELECT COUNT(*) FROM normalization_runs").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM entity_normalizations").fetchone()[0] == 2
+    run_row = connection.execute(
+        """
+        SELECT extraction_run_id, method_type, normalizer_name, normalizer_version,
+               status, entity_count, config_json
+        FROM normalization_runs
+        """
+    ).fetchone()
+    assert run_row[:6] == (
+        result.run_id,
+        "fake_normalizer",
+        "fake_normalizer",
+        "test",
+        "completed",
+        2,
+    )
+    assert '"accept_score": 0.8' in run_row[6]
 
 
 def test_database_extraction_accepts_injected_extractor():
@@ -192,7 +228,7 @@ def test_initialize_extraction_schema_adds_missing_effect_sign_column():
     assert "effect_sign" in columns
 
 
-def test_store_extraction_results_persists_entity_normalizations():
+def test_store_extraction_results_rejects_entity_normalizations():
     connection = _connection_with_record("normalization", "Obesity increases blood pressure.")
     run_id = create_extraction_run(connection, method_type="fake_method", record_count=1)
     literature_id, section_id = connection.execute(
@@ -234,16 +270,12 @@ def test_store_extraction_results_persists_entity_normalizations():
         ],
     )
 
-    store_extraction_results(connection, run_id, result)
-
-    assert connection.execute("SELECT COUNT(*) FROM entity_normalizations").fetchone()[0] == 1
-    row = connection.execute(
-        """
-        SELECT normalizer_name, matched_text, ontology_source, ontology_id, match_status
-        FROM entity_normalizations
-        """
-    ).fetchone()
-    assert row == ("gilda", "obesity", "DOID", "DOID:9970", "accepted")
+    try:
+        store_extraction_results(connection, run_id, result)
+    except ValueError as error:
+        assert "normalization run" in str(error)
+    else:
+        raise AssertionError("Expected extraction persistence to reject normalization rows")
 
 
 def _connection_with_record(pmid: str, section_text: str) -> sqlite3.Connection:
@@ -303,3 +335,20 @@ def _fake_extractor(text_units: list[TextUnit], config=None) -> ExtractionResult
         relations=[relation],
         evidence=[evidence],
     )
+
+
+def _fake_normalizer(targets, config=None):
+    return [
+        EntityNormalization(
+            entity=target.entity,
+            normalizer_name="fake_normalizer",
+            normalizer_version="test",
+            matched_text=target.entity.entity_text,
+            normalized_name=target.entity.entity_text.lower(),
+            ontology_source="TEST",
+            ontology_id=f"TEST:{target.entity.entity_text}",
+            score=1.0,
+            match_status="accepted",
+        )
+        for target in targets
+    ]

@@ -17,6 +17,8 @@ from .database import (
     store_extraction_results,
 )
 from .extractors import Extractor, run_extractor
+from .normalization import normalize_extracted_entities
+from .normalizers import Normalizer
 from .models import ExtractionResult, TextUnit
 
 
@@ -28,6 +30,10 @@ def extract_exposure_outcome_relations(
     config: dict[str, Any] | None = None,
     extraction_config: dict[str, Any] | None = None,
     extractor: Extractor | None = None,
+    normalize_entities: bool = False,
+    normalization_method_type: str = "gilda",
+    normalization_config: dict[str, Any] | None = None,
+    normalizer: Normalizer | None = None,
     persist: bool = True,
     model_name: str | None = None,
     project_root: Path | None = None,
@@ -52,6 +58,10 @@ def extract_exposure_outcome_relations(
                 method_type=method_type,
                 extraction_config=extraction_config,
                 extractor=extractor,
+                normalize_entities=normalize_entities,
+                normalization_method_type=normalization_method_type,
+                normalization_config=normalization_config,
+                normalizer=normalizer,
                 persist=persist,
                 model_name=model_name,
             )
@@ -61,6 +71,10 @@ def extract_exposure_outcome_relations(
         method_type=method_type,
         extraction_config=extraction_config,
         extractor=extractor,
+        normalize_entities=normalize_entities,
+        normalization_method_type=normalization_method_type,
+        normalization_config=normalization_config,
+        normalizer=normalizer,
         persist=persist,
         model_name=model_name,
     )
@@ -72,6 +86,10 @@ def _extract_from_database(
     method_type: str,
     extraction_config: dict[str, Any] | None,
     extractor: Extractor | None,
+    normalize_entities: bool,
+    normalization_method_type: str,
+    normalization_config: dict[str, Any] | None,
+    normalizer: Normalizer | None,
     persist: bool,
     model_name: str | None,
 ) -> ExtractionResult:
@@ -105,6 +123,15 @@ def _extract_from_database(
         )
         result.run_id = run_id
         store_extraction_results(connection, run_id, result)
+        if normalize_entities:
+            result.normalizations = normalize_extracted_entities(
+                connection,
+                run_id=run_id,
+                method_type=normalization_method_type,
+                normalization_config=normalization_config,
+                normalizer=normalizer,
+                persist=True,
+            )
         return result
     except Exception:
         if "run_id" in locals():

@@ -48,14 +48,6 @@ repeat
       end fork
       :Standardize candidate records;
 
-      if (Normalize extracted entities?) then (yes)
-        :Select entity normalizer;
-        :Send entity_text and evidence_text\nto selected normalizer;
-        :Create entity_normalizations\nwith matched concept and status;
-      else (no)
-        :Leave extracted mentions\nwithout normalization rows;
-      endif
-
       if (Persist extraction run?) then (yes)
         :Persist entities, relations,\nevidence, and run status;
       else (no)
@@ -74,6 +66,21 @@ if (Persist extraction run?) then (yes)
   :Write summary metrics and manifest;
 else (no)
   :Return transient extraction summary;
+endif
+
+if (Normalize extracted entities?) then (yes)
+  if (Persist extraction run?) then (yes)
+    :Create normalization run metadata;
+    :Load normalization method\nand config;
+    :Select entity normalizer;
+    :Send entity_text and evidence_text\nto selected normalizer;
+    :Create entity_normalizations\nwith matched concept and status;
+    :Complete normalization run;
+  else (no)
+    :Skip persisted normalization\nfor transient extraction;
+  endif
+else (no)
+  :Finish without entity normalization;
 endif
 
 stop

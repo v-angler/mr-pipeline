@@ -44,11 +44,24 @@ def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
             FOREIGN KEY (section_id) REFERENCES literature_sections(id) ON DELETE CASCADE
         );
 
-        CREATE TABLE IF NOT EXISTS entity_normalizations (
+        CREATE TABLE IF NOT EXISTS normalization_runs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            entity_id INTEGER NOT NULL,
+            extraction_run_id INTEGER,
+            method_type TEXT NOT NULL,
             normalizer_name TEXT NOT NULL,
             normalizer_version TEXT,
+            config_json TEXT NOT NULL,
+            status TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            finished_at TEXT,
+            entity_count INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (extraction_run_id) REFERENCES extraction_runs(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS entity_normalizations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            normalization_run_id INTEGER NOT NULL,
+            entity_id INTEGER NOT NULL,
             matched_text TEXT,
             normalized_name TEXT,
             ontology_source TEXT,
@@ -56,6 +69,7 @@ def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
             score REAL,
             match_status TEXT NOT NULL,
             created_at TEXT NOT NULL,
+            FOREIGN KEY (normalization_run_id) REFERENCES normalization_runs(id) ON DELETE CASCADE,
             FOREIGN KEY (entity_id) REFERENCES extracted_entities(id) ON DELETE CASCADE
         );
 
@@ -98,11 +112,20 @@ def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_extracted_entities_section_id
         ON extracted_entities(section_id);
 
+        CREATE INDEX IF NOT EXISTS idx_normalization_runs_extraction_run_id
+        ON normalization_runs(extraction_run_id);
+
+        CREATE INDEX IF NOT EXISTS idx_normalization_runs_method_type
+        ON normalization_runs(method_type);
+
+        CREATE INDEX IF NOT EXISTS idx_normalization_runs_status
+        ON normalization_runs(status);
+
+        CREATE INDEX IF NOT EXISTS idx_entity_normalizations_run_id
+        ON entity_normalizations(normalization_run_id);
+
         CREATE INDEX IF NOT EXISTS idx_entity_normalizations_entity_id
         ON entity_normalizations(entity_id);
-
-        CREATE INDEX IF NOT EXISTS idx_entity_normalizations_normalizer_name
-        ON entity_normalizations(normalizer_name);
 
         CREATE INDEX IF NOT EXISTS idx_entity_normalizations_match_status
         ON entity_normalizations(match_status);
@@ -131,6 +154,12 @@ def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
         table_name="exposure_outcome_relations",
         column_name="effect_sign",
         column_definition="TEXT NOT NULL DEFAULT 'unknown'",
+    )
+    _ensure_column(
+        connection,
+        table_name="entity_normalizations",
+        column_name="normalization_run_id",
+        column_definition="INTEGER",
     )
     connection.commit()
 
@@ -272,6 +301,72 @@ def create_extraction_run(
     return int(run_cursor.lastrowid)
 
 
+def create_normalization_run(
+    connection: sqlite3.Connection,
+    *,
+    extraction_run_id: int | None = None,
+    method_type: str,
+    config: dict[str, Any] | None = None,
+    normalizer_name: str | None = None,
+    normalizer_version: str | None = None,
+    entity_count: int = 0,
+) -> int:
+    """Create metadata for one entity normalization run."""
+    now = datetime.now(timezone.utc).isoformat()
+    cursor = connection.execute(
+        """
+        INSERT INTO normalization_runs (
+            extraction_run_id, method_type, normalizer_name, normalizer_version,
+            config_json, status, started_at, entity_count
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            extraction_run_id,
+            method_type,
+            normalizer_name or method_type,
+            normalizer_version,
+            json.dumps(config or {}, sort_keys=True),
+            "running",
+            now,
+            entity_count,
+        ),
+    )
+    connection.commit()
+    return int(cursor.lastrowid)
+
+
+def finish_normalization_run(
+    connection: sqlite3.Connection,
+    run_id: int,
+    *,
+    status: str,
+    normalizer_name: str | None = None,
+    normalizer_version: str | None = None,
+    entity_count: int | None = None,
+) -> None:
+    """Update normalization run completion status and optional method metadata."""
+    connection.execute(
+        """
+        UPDATE normalization_runs
+        SET status = ?,
+            finished_at = ?,
+            normalizer_name = COALESCE(?, normalizer_name),
+            normalizer_version = COALESCE(?, normalizer_version),
+            entity_count = COALESCE(?, entity_count)
+        WHERE id = ?
+        """,
+        (
+            status,
+            datetime.now(timezone.utc).isoformat(),
+            normalizer_name,
+            normalizer_version,
+            entity_count,
+            run_id,
+        ),
+    )
+    connection.commit()
+
+
 def _find_or_create_extraction_config(
     connection: sqlite3.Connection,
     *,
@@ -311,6 +406,11 @@ def store_extraction_results(
     result: ExtractionResult,
 ) -> None:
     """Persist entity, relation, evidence rows and mark the run completed."""
+    if result.normalizations:
+        raise ValueError(
+            "Persist extraction results first, then store entity normalizations through a normalization run"
+        )
+
     for entity in result.entities:
         if entity.text_unit.section_id is None:
             raise ValueError("Persisted extracted entities require section provenance")
@@ -331,8 +431,6 @@ def store_extraction_results(
             ),
         )
         entity.id = int(cursor.lastrowid)
-
-    store_entity_normalizations(connection, result.normalizations)
 
     for relation in result.relations:
         if relation.exposure.id is None or relation.outcome.id is None:
@@ -380,6 +478,7 @@ def store_extraction_results(
 def store_entity_normalizations(
     connection: sqlite3.Connection,
     normalizations: list[EntityNormalization],
+    normalization_run_id: int,
 ) -> None:
     """Persist entity normalization rows."""
     now = datetime.now(timezone.utc).isoformat()
@@ -389,15 +488,13 @@ def store_entity_normalizations(
         cursor = connection.execute(
             """
             INSERT INTO entity_normalizations (
-                entity_id, normalizer_name, normalizer_version, matched_text,
-                normalized_name, ontology_source, ontology_id, score,
-                match_status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                normalization_run_id, entity_id, matched_text, normalized_name,
+                ontology_source, ontology_id, score, match_status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                normalization_run_id,
                 normalization.entity.id,
-                normalization.normalizer_name,
-                normalization.normalizer_version,
                 normalization.matched_text,
                 normalization.normalized_name,
                 normalization.ontology_source,

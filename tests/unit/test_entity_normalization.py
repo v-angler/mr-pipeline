@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from exposure_outcome import normalize_extracted_entities
 from exposure_outcome.database import (
+    create_normalization_run,
     create_extraction_run,
     initialize_extraction_schema,
     load_entities_for_normalization,
@@ -158,18 +159,90 @@ def test_normalization_workflow_loads_context_and_persists_results():
     )
 
     assert len(normalizations) == 2
+    assert connection.execute("SELECT COUNT(*) FROM normalization_runs").fetchone()[0] == 1
     assert connection.execute("SELECT COUNT(*) FROM entity_normalizations").fetchone()[0] == 2
+    run_row = connection.execute(
+        """
+        SELECT extraction_run_id, method_type, normalizer_name, normalizer_version,
+               status, entity_count
+        FROM normalization_runs
+        """
+    ).fetchone()
+    assert run_row == (1, "fake", "fake", "test", "completed", 2)
     rows = connection.execute(
         """
-        SELECT matched_text, normalized_name, ontology_source, ontology_id, match_status
+        SELECT normalization_runs.method_type,
+               entity_normalizations.matched_text,
+               entity_normalizations.normalized_name,
+               entity_normalizations.ontology_source,
+               entity_normalizations.ontology_id,
+               entity_normalizations.match_status
         FROM entity_normalizations
-        ORDER BY id
+        JOIN normalization_runs
+            ON normalization_runs.id = entity_normalizations.normalization_run_id
+        ORDER BY entity_normalizations.id
         """
     ).fetchall()
     assert rows == [
-        ("Obesity", "obesity", "TEST", "TEST:Obesity", "accepted"),
-        ("blood pressure", "blood pressure", "TEST", "TEST:blood pressure", "accepted"),
+        ("fake", "Obesity", "obesity", "TEST", "TEST:Obesity", "accepted"),
+        ("fake", "blood pressure", "blood pressure", "TEST", "TEST:blood pressure", "accepted"),
     ]
+
+
+def test_normalization_workflow_does_not_create_run_when_not_persisting():
+    connection = _connection_with_extraction_result()
+
+    normalizations = normalize_extracted_entities(
+        connection,
+        method_type="fake",
+        normalizer=_fake_normalizer,
+        persist=False,
+    )
+
+    assert len(normalizations) == 2
+    assert connection.execute("SELECT COUNT(*) FROM normalization_runs").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM entity_normalizations").fetchone()[0] == 0
+
+
+def test_normalization_workflow_marks_run_failed_when_normalizer_fails():
+    connection = _connection_with_extraction_result()
+
+    def failing_normalizer(targets, config=None):
+        raise RuntimeError("normalizer failed")
+
+    try:
+        normalize_extracted_entities(
+            connection,
+            method_type="fake",
+            normalizer=failing_normalizer,
+        )
+    except RuntimeError:
+        pass
+
+    row = connection.execute(
+        "SELECT method_type, status, entity_count FROM normalization_runs"
+    ).fetchone()
+    assert row == ("fake", "failed", 2)
+
+
+def test_create_normalization_run_allows_independent_run_metadata():
+    connection = sqlite3.connect(":memory:")
+    initialize_extraction_schema(connection)
+
+    run_id = create_normalization_run(
+        connection,
+        method_type="manual_terms",
+        config={"source": "scratch"},
+        normalizer_name="noop",
+    )
+
+    row = connection.execute(
+        """
+        SELECT id, extraction_run_id, method_type, normalizer_name, status, entity_count
+        FROM normalization_runs
+        """
+    ).fetchone()
+    assert row == (run_id, None, "manual_terms", "noop", "running", 0)
 
 
 def test_load_entities_for_normalization_uses_relation_evidence_context():
