@@ -1,0 +1,74 @@
+@startuml webui_component
+allowmixing
+title WebUI Component Diagram
+
+left to right direction
+skinparam componentStyle rectangle
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam shadowing false
+
+skinparam component {
+  BackgroundColor White
+  BorderColor #444444
+}
+
+package "Client" {
+  component "Browser\nHTML pages\nHTMX interactions" as BrowserClient <<client>>
+}
+
+package "src/webui" as WebUI {
+  component "app.py\ncreate FastAPI app\nmount templates / static" as App <<entrypoint>>
+  component "routes/\nHTTP endpoints and form actions" as Routes <<web>>
+  component "services/\npage data, workflow calls,\nand review actions" as Services <<application>>
+  component "templates/\nJinja2 pages and partials" as Templates <<view>>
+  component "static/\nCSS and client assets" as Static <<assets>>
+}
+
+package "Pipeline Backend" {
+  component "Configuration" as Configuration <<interface>>
+  component "Workflow APIs\nretrieval, extraction,\nnormalization" as WorkflowAPI <<interface>>
+  component "Result APIs\nruns, literature,\nrelations, reviews" as ResultAPI <<interface>>
+}
+
+package "Local Tools" {
+  component "uvicorn\nlocal web server" as Uvicorn <<server>>
+  component "Datasette\noptional database browser" as Datasette <<optional>>
+}
+
+package "Local Storage" {
+  database "SQLite\npipeline.db" as SQLite
+}
+
+BrowserClient -[hidden]right- Uvicorn
+Uvicorn -[hidden]right- App
+App -[hidden]down- Routes
+Routes -[hidden]down- Services
+Services -[hidden]down- Templates
+Templates -[hidden]down- Static
+Services -[hidden]right- Configuration
+Configuration -[hidden]down- WorkflowAPI
+WorkflowAPI -[hidden]down- ResultAPI
+ResultAPI -[hidden]right- SQLite
+Datasette -[hidden]down- SQLite
+
+BrowserClient --> Uvicorn : requests pages / HTMX actions
+Uvicorn --> App : serves
+
+App --> Routes : registers
+App --> Templates : configures
+App --> Static : mounts
+
+Routes --> Services : delegates
+Routes --> Templates : renders
+Routes --> Static : serves assets
+
+Services --> Configuration : reads merged config
+Services --> WorkflowAPI : starts pipeline work
+Services --> ResultAPI : reads and reviews results
+
+WorkflowAPI --> SQLite : reads / writes
+ResultAPI --> SQLite : reads / writes
+Datasette --> SQLite : browses
+
+@enduml

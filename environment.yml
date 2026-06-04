@@ -9,18 +9,22 @@ dependencies:
   - black
   - click
   - datasette
+  - fastapi
   - flake8
   - ipykernel
+  - jinja2
   - matplotlib
   - mypy
   - numpy
   - pandas
   - pytest
   - pytest-cov
+  - python-multipart
   - pyyaml
   - requests
   - scipy
   - seaborn
   - sqlalchemy
+  - uvicorn
   - pip:
       - gilda
