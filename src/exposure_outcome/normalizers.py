@@ -24,13 +24,17 @@ def select_normalizer(method_type: str) -> Normalizer:
         from .normalization_methods.noop import normalize
 
         return normalize
+    if method_type == "gilda":
+        from .normalization_methods.gilda import normalize
+
+        return normalize
 
     raise ValueError(f"Unsupported entity normalization method: {method_type}")
 
 
 def run_normalizer(
     targets: list[EntityNormalizationTarget],
-    method_type: str = "noop",
+    method_type: str = "gilda",
     config: dict[str, Any] | None = None,
     normalizer: Normalizer | None = None,
 ) -> list[EntityNormalization]:

@@ -22,6 +22,15 @@ The notebooks should import that logic and act as thin interactive entry points.
 - `notebooks/exposure_outcome_rule_based_database.example.ipynb`: tracked template for
   running the real rule-based exposure/outcome extractor against
   `data/pipeline.db`.
+- `notebooks/entity_normalization_gilda.example.ipynb`: tracked template for running
+  Gilda entity normalization against extracted entities in `data/pipeline.db`.
+- `probes/gilda_grounding_probe.py`: manual script for inspecting Gilda grounding
+  candidates, scores, namespace priority, and review thresholds.
+
+Gilda runtime thresholds and namespace preferences are configured under
+`entity_normalization.gilda` in `config/default.yml`. Gilda-specific mention
+rewrite and review rules are stored separately in
+`config/entity_normalization/gilda_rules.yml`.
 
 Copy `notebooks/literature_retrieval.example.ipynb` to
 `notebooks/literature_retrieval.ipynb` for local literature retrieval runs. The
@@ -35,3 +44,7 @@ local notebook is ignored by Git.
 Copy `notebooks/exposure_outcome_rule_based_database.example.ipynb` to
 `notebooks/exposure_outcome_rule_based_database.ipynb` for local rule-based extraction
 runs against the pipeline database. The local notebook is ignored by Git.
+
+Copy `notebooks/entity_normalization_gilda.example.ipynb` to
+`notebooks/entity_normalization_gilda.ipynb` for local Gilda normalization runs against
+the pipeline database. The local notebook is ignored by Git.

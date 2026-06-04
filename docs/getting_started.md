@@ -57,17 +57,17 @@ Management and copy the key into `literature.ncbi_api_key`.
 Create a local notebook from the tracked template:
 
 ```bash
-cp tests/literature_retrieval.example.ipynb tests/literature_retrieval.ipynb
+cp tests/notebooks/literature_retrieval.example.ipynb tests/notebooks/literature_retrieval.ipynb
 ```
 
-Edit and run `tests/literature_retrieval.ipynb`, not the `.example.ipynb`
+Edit and run `tests/notebooks/literature_retrieval.ipynb`, not the `.example.ipynb`
 template. The local notebook is ignored by Git so execution outputs, local
 paths, and credentials are not committed.
 
 Open the local notebook:
 
 ```text
-tests/literature_retrieval.ipynb
+tests/notebooks/literature_retrieval.ipynb
 ```
 
 Select the `Python (mr-pipeline)` kernel. In the practical run cell, set the
@@ -87,10 +87,10 @@ The notebook saves standardized records to `data/pipeline.db` when
 Create a local Stage 2 smoke-test notebook from the tracked template:
 
 ```bash
-cp tests/exposure_outcome_extraction.example.ipynb tests/exposure_outcome_extraction.ipynb
+cp tests/notebooks/exposure_outcome_extraction.example.ipynb tests/notebooks/exposure_outcome_extraction.ipynb
 ```
 
-Edit and run `tests/exposure_outcome_extraction.ipynb`, not the
+Edit and run `tests/notebooks/exposure_outcome_extraction.ipynb`, not the
 `.example.ipynb` template. The local notebook is ignored by Git so execution
 outputs and local paths are not committed.
 
@@ -105,13 +105,28 @@ After the literature retrieval notebook has written records to
 `data/pipeline.db`, create a local rule-based Stage 2 notebook:
 
 ```bash
-cp tests/exposure_outcome_rule_based_database.example.ipynb tests/exposure_outcome_rule_based_database.ipynb
+cp tests/notebooks/exposure_outcome_rule_based_database.example.ipynb tests/notebooks/exposure_outcome_rule_based_database.ipynb
 ```
 
-Run `tests/exposure_outcome_rule_based_database.ipynb` to read stored
+Run `tests/notebooks/exposure_outcome_rule_based_database.ipynb` to read stored
 `literature_sections`, apply the real `rule_based` extractor, and persist
 entities, relations, evidence, and run metadata back to the same database.
 Repeated runs create new `extraction_runs` rows.
+
+## Gilda Entity Normalization
+
+After Stage 2 extraction has written `extracted_entities`, create a local Gilda
+normalization notebook:
+
+```bash
+cp tests/notebooks/entity_normalization_gilda.example.ipynb tests/notebooks/entity_normalization_gilda.ipynb
+```
+
+Run `tests/notebooks/entity_normalization_gilda.ipynb` to normalize extracted entity
+mentions and persist selected results to `entity_normalizations`. The Gilda
+configuration lives under `entity_normalization.gilda` in `config/default.yml`
+and can be overridden in `config/local.yml`. Method-specific mention rewrite
+and review rules live in `config/entity_normalization/gilda_rules.yml`.
 
 ## Database Browsing
 

@@ -1,0 +1,30 @@
+entity_text_replacements:
+  gut microbes: gut microbiota
+  gut microbe: gut microbiota
+  intestinal microbes: intestinal microbiota
+  intestinal microbe: intestinal microbiota
+  gut flora: gut microbiota
+
+protected_suffixes:
+  - transporter
+  - transporters
+  - receptor
+  - receptors
+  - enzyme
+  - enzymes
+  - pathway
+  - pathways
+  - activity
+  - production
+  - dysregulation
+  - regulation
+  - expression
+  - response
+
+strippable_suffixes:
+  - substrate
+  - substrates
+  - compound
+  - compounds
+  - molecule
+  - molecules

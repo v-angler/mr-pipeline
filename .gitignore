@@ -80,6 +80,7 @@ target/
 tests/notebooks/literature_retrieval.ipynb
 tests/notebooks/exposure_outcome_extraction.ipynb
 tests/notebooks/exposure_outcome_rule_based_database.ipynb
+tests/notebooks/entity_normalization_gilda.ipynb
 
 # IPython
 profile_default/

@@ -39,6 +39,36 @@ nlp:
     - disease
     - biomarker
 
+entity_normalization:
+  enabled: false
+  method_type: gilda
+  gilda:
+    min_score: 0.5
+    accept_score: 0.8
+    review_score: 0.65
+    priority_tie_delta: 0.02
+    enable_variants: true
+    allowed_namespaces:
+      - DOID
+      - HP
+      - CHEBI
+      - HGNC
+      - UNIPROT
+      - FPLX
+      - GO
+      - EFO
+      - MESH
+    namespace_priority:
+      - DOID
+      - HP
+      - CHEBI
+      - HGNC
+      - UNIPROT
+      - FPLX
+      - GO
+      - EFO
+      - MESH
+
 ontology:
   enabled: true
   provider: umls

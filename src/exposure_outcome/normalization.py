@@ -23,7 +23,7 @@ def normalize_extracted_entities(
     connection: sqlite3.Connection | None = None,
     *,
     run_id: int | None = None,
-    method_type: str = "noop",
+    method_type: str = "gilda",
     config: dict[str, Any] | None = None,
     normalization_config: dict[str, Any] | None = None,
     normalizer: Normalizer | None = None,
