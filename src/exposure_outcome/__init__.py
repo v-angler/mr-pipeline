@@ -1,7 +1,10 @@
 """Exposure/outcome relation extraction workflow."""
 
 from .extraction import extract_exposure_outcome_relations
+from .normalization import normalize_extracted_entities
 from .models import (
+    EntityNormalization,
+    EntityNormalizationTarget,
     ExtractedEntity,
     ExtractionResult,
     ExtractionRun,
@@ -11,6 +14,8 @@ from .models import (
 )
 
 __all__ = [
+    "EntityNormalization",
+    "EntityNormalizationTarget",
     "ExtractedEntity",
     "ExtractionResult",
     "ExtractionRun",
@@ -18,4 +23,5 @@ __all__ = [
     "RelationEvidence",
     "TextUnit",
     "extract_exposure_outcome_relations",
+    "normalize_extracted_entities",
 ]

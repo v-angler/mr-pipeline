@@ -117,6 +117,11 @@ into the pipeline database before Stage 2 extraction.
 run. The same biomedical concept can appear multiple times across articles and
 sections, so this table stores mentions rather than a global concept catalog.
 
+`entity_normalizations` stores the output of entity linking / normalization
+methods such as Gilda or QuickUMLS. Normalization results are kept separate
+from extracted mentions so multiple methods can be compared against the same
+`extracted_entities` row.
+
 `exposure_outcome_relations` stores candidate exposure/outcome pairs. Exposure
 and outcome are both references to `extracted_entities` because a stored entity
 mention can play either role in a candidate relation.

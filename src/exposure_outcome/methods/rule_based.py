@@ -383,9 +383,6 @@ def _entity_for_candidate(
 
     entity = ExtractedEntity(
         entity_text=candidate.text,
-        normalized_name=candidate.normalized,
-        ontology_id=None,
-        ontology_source=None,
         start_offset=candidate.start,
         end_offset=candidate.end,
         confidence=ENTITY_CONFIDENCE,

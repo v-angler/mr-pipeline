@@ -89,12 +89,24 @@ entity "extracted_entities" as extracted_entities {
   extraction_run_id : INTEGER <<FK, INDEX>>
   section_id : INTEGER <<FK, INDEX>>
   entity_text : TEXT
-  normalized_name : TEXT
-  ontology_id : TEXT
-  ontology_source : TEXT
   start_offset : INTEGER
   end_offset : INTEGER
   confidence : REAL
+}
+
+entity "entity_normalizations" as entity_normalizations {
+  * id : INTEGER <<PK>>
+  --
+  entity_id : INTEGER <<FK, INDEX>>
+  normalizer_name : TEXT <<INDEX>>
+  normalizer_version : TEXT
+  matched_text : TEXT
+  normalized_name : TEXT
+  ontology_source : TEXT
+  ontology_id : TEXT
+  score : REAL
+  match_status : TEXT <<INDEX>>
+  created_at : TEXT
 }
 
 entity "exposure_outcome_relations" as exposure_outcome_relations {
@@ -126,6 +138,7 @@ extraction_configs ||--o{ extraction_runs : configures
 extraction_runs ||--o{ extracted_entities : extracts
 extraction_runs ||--o{ exposure_outcome_relations : produces
 literature_sections ||--o{ extracted_entities : source
+extracted_entities ||--o{ entity_normalizations : normalized_as
 extracted_entities ||--o{ exposure_outcome_relations : exposure
 extracted_entities ||--o{ exposure_outcome_relations : outcome
 exposure_outcome_relations ||--o{ relation_evidence : supported_by

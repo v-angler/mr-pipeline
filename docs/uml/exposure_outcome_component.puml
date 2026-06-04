@@ -22,10 +22,11 @@ package "Input Sources" {
 
 package "src/exposure_outcome" as ExposureOutcome {
   component "extraction.py\nextract_exposure_outcome_relations()" as Extraction <<workflow>>
+  component "normalization.py\nnormalize_extracted_entities()" as Normalization <<workflow>>
   component "extractors.py\nselect_extractor()\nrun_extractor()" as Extractors <<adapter>>
   component "normalizers.py\nselect_normalizer()\nrun_normalizer()" as Normalizers <<adapter>>
-  component "database.py\nload_extraction_records()\ncreate_extraction_run()\nstore_extraction_results()" as Database <<persistence>>
-  component "models.py\nExtractionRun\nExtractedEntity\nExposureOutcomeRelation\nRelationEvidence" as Models <<models>>
+  component "database.py\nload_extraction_records()\nload_entities_for_normalization()\nstore_extraction_results()\nstore_entity_normalizations()" as Database <<persistence>>
+  component "models.py\nExtractionRun\nExtractedEntity\nEntityNormalization\nExposureOutcomeRelation\nRelationEvidence" as Models <<models>>
 }
 
 package "src/exposure_outcome/methods" as Methods {
@@ -45,7 +46,8 @@ package "src/storage" as Storage {
 }
 
 Entrypoint -[hidden]right- Extraction
-Extraction -[hidden]down- Extractors
+Extraction -[hidden]down- Normalization
+Normalization -[hidden]down- Extractors
 Extractors -[hidden]down- Normalizers
 Normalizers -[hidden]down- Database
 Database -[hidden]down- Models
@@ -53,17 +55,21 @@ Database -[hidden]right- SharedDatabase
 SharedDatabase -[hidden]right- SQLite
 
 Entrypoint --> Extraction : calls / passes input
+Entrypoint --> Normalization : normalizes run
 
 Extraction --> SharedDatabase : opens default connection
 Extraction --> Database : loads / persists
 Extraction --> Extractors : extracts
-Extraction --> Normalizers : normalizes entities
 Extraction --> Models : returns
+Normalization --> SharedDatabase : opens default connection
+Normalization --> Database : loads / persists
+Normalization --> Normalizers : normalizes entities
+Normalization --> Models : returns
 
 Extractors --> Methods : dispatches
 Extractors --> Models : creates
 Normalizers --> NormalizationMethods : dispatches
-Normalizers --> Models : updates entities
+Normalizers --> Models : creates normalizations
 Database -left-> SQLite : reads / writes
 Database --> Models : stores
 SharedDatabase --> SQLite : connects

@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
-from .models import ExtractionResult, TextUnit
+from .models import EntityNormalization, EntityNormalizationTarget, ExtractedEntity, ExtractionResult, TextUnit
 
 
 def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
@@ -37,14 +37,26 @@ def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
             extraction_run_id INTEGER NOT NULL,
             section_id INTEGER NOT NULL,
             entity_text TEXT NOT NULL,
-            normalized_name TEXT,
-            ontology_id TEXT,
-            ontology_source TEXT,
             start_offset INTEGER NOT NULL,
             end_offset INTEGER NOT NULL,
             confidence REAL NOT NULL,
             FOREIGN KEY (extraction_run_id) REFERENCES extraction_runs(id) ON DELETE CASCADE,
             FOREIGN KEY (section_id) REFERENCES literature_sections(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS entity_normalizations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            entity_id INTEGER NOT NULL,
+            normalizer_name TEXT NOT NULL,
+            normalizer_version TEXT,
+            matched_text TEXT,
+            normalized_name TEXT,
+            ontology_source TEXT,
+            ontology_id TEXT,
+            score REAL,
+            match_status TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (entity_id) REFERENCES extracted_entities(id) ON DELETE CASCADE
         );
 
         CREATE TABLE IF NOT EXISTS exposure_outcome_relations (
@@ -85,6 +97,15 @@ def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
 
         CREATE INDEX IF NOT EXISTS idx_extracted_entities_section_id
         ON extracted_entities(section_id);
+
+        CREATE INDEX IF NOT EXISTS idx_entity_normalizations_entity_id
+        ON entity_normalizations(entity_id);
+
+        CREATE INDEX IF NOT EXISTS idx_entity_normalizations_normalizer_name
+        ON entity_normalizations(normalizer_name);
+
+        CREATE INDEX IF NOT EXISTS idx_entity_normalizations_match_status
+        ON entity_normalizations(match_status);
 
         CREATE INDEX IF NOT EXISTS idx_relations_run_id
         ON exposure_outcome_relations(extraction_run_id);
@@ -140,6 +161,87 @@ def load_extraction_records(connection: sqlite3.Connection) -> list[TextUnit]:
         for row in rows
         if row[4]
     ]
+
+
+def latest_extraction_run_id(connection: sqlite3.Connection) -> int | None:
+    """Return the newest extraction run id, if any exists."""
+    row = connection.execute(
+        """
+        SELECT id
+        FROM extraction_runs
+        ORDER BY id DESC
+        LIMIT 1
+        """
+    ).fetchone()
+    if row is None:
+        return None
+    return int(row[0])
+
+
+def load_entities_for_normalization(
+    connection: sqlite3.Connection,
+    run_id: int,
+) -> list[EntityNormalizationTarget]:
+    """Load extracted entities and one evidence context for an extraction run."""
+    rows = connection.execute(
+        """
+        SELECT
+            extracted_entities.id,
+            extracted_entities.extraction_run_id,
+            extracted_entities.section_id,
+            extracted_entities.entity_text,
+            extracted_entities.start_offset,
+            extracted_entities.end_offset,
+            extracted_entities.confidence,
+            literature_records.id,
+            literature_records.title,
+            literature_sections.section_title,
+            literature_sections.section_text,
+            MIN(relation_evidence.evidence_text) AS context_text
+        FROM extracted_entities
+        JOIN literature_sections
+            ON literature_sections.id = extracted_entities.section_id
+        JOIN literature_records
+            ON literature_records.id = literature_sections.literature_id
+        LEFT JOIN exposure_outcome_relations
+            ON exposure_outcome_relations.extraction_run_id = extracted_entities.extraction_run_id
+           AND extracted_entities.id IN (
+                exposure_outcome_relations.exposure_entity_id,
+                exposure_outcome_relations.outcome_entity_id
+           )
+        LEFT JOIN relation_evidence
+            ON relation_evidence.relation_id = exposure_outcome_relations.id
+        WHERE extracted_entities.extraction_run_id = ?
+        GROUP BY extracted_entities.id
+        ORDER BY extracted_entities.id
+        """,
+        (run_id,),
+    ).fetchall()
+
+    targets = []
+    for row in rows:
+        text_unit = TextUnit(
+            literature_id=int(row[7]),
+            section_id=int(row[2]),
+            label=_text_unit_label(row[8], row[9]),
+            text=row[10],
+        )
+        entity = ExtractedEntity(
+            entity_text=row[3],
+            start_offset=int(row[4]),
+            end_offset=int(row[5]),
+            confidence=float(row[6]),
+            text_unit=text_unit,
+            id=int(row[0]),
+        )
+        targets.append(
+            EntityNormalizationTarget(
+                entity=entity,
+                context_text=row[11],
+            )
+        )
+
+    return targets
 
 
 def create_extraction_run(
@@ -215,23 +317,22 @@ def store_extraction_results(
         cursor = connection.execute(
             """
             INSERT INTO extracted_entities (
-                extraction_run_id, section_id, entity_text, normalized_name, ontology_id,
-                ontology_source, start_offset, end_offset, confidence
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                extraction_run_id, section_id, entity_text,
+                start_offset, end_offset, confidence
+            ) VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 run_id,
                 entity.text_unit.section_id,
                 entity.entity_text,
-                entity.normalized_name,
-                entity.ontology_id,
-                entity.ontology_source,
                 entity.start_offset,
                 entity.end_offset,
                 entity.confidence,
             ),
         )
         entity.id = int(cursor.lastrowid)
+
+    store_entity_normalizations(connection, result.normalizations)
 
     for relation in result.relations:
         if relation.exposure.id is None or relation.outcome.id is None:
@@ -274,6 +375,40 @@ def store_extraction_results(
         evidence.id = int(cursor.lastrowid)
 
     finish_extraction_run(connection, run_id, result.status)
+
+
+def store_entity_normalizations(
+    connection: sqlite3.Connection,
+    normalizations: list[EntityNormalization],
+) -> None:
+    """Persist entity normalization rows."""
+    now = datetime.now(timezone.utc).isoformat()
+    for normalization in normalizations:
+        if normalization.entity.id is None:
+            raise ValueError("Persisted normalizations require a persisted entity")
+        cursor = connection.execute(
+            """
+            INSERT INTO entity_normalizations (
+                entity_id, normalizer_name, normalizer_version, matched_text,
+                normalized_name, ontology_source, ontology_id, score,
+                match_status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                normalization.entity.id,
+                normalization.normalizer_name,
+                normalization.normalizer_version,
+                normalization.matched_text,
+                normalization.normalized_name,
+                normalization.ontology_source,
+                normalization.ontology_id,
+                normalization.score,
+                normalization.match_status,
+                now,
+            ),
+        )
+        normalization.id = int(cursor.lastrowid)
+    connection.commit()
 
 
 def finish_extraction_run(connection: sqlite3.Connection, run_id: int, status: str) -> None:

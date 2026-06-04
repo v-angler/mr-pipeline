@@ -31,7 +31,7 @@ else (no)
 endif
 
 repeat
-  :Build text units from\ntitle and stored text sections;
+  :Build text units from\nstored literature_sections;
 
   if (Text available?) then (yes)
     :Preprocess text units;
@@ -51,13 +51,13 @@ repeat
       if (Normalize extracted entities?) then (yes)
         :Select entity normalizer;
         :Send entity_text and evidence_text\nto selected normalizer;
-        :Update normalized_name,\nontology_source, and ontology_id;
+        :Create entity_normalizations\nwith matched concept and status;
       else (no)
-        :Keep method-provided\nnormalization values;
+        :Leave extracted mentions\nwithout normalization rows;
       endif
 
       if (Persist extraction run?) then (yes)
-        :Upsert entities, relations,\nevidence, and run status;
+        :Persist entities, relations,\nevidence, and run status;
       else (no)
         :Return candidates and evidence\nwithout persistence;
       endif

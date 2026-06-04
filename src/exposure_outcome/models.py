@@ -32,14 +32,35 @@ class ExtractedEntity:
     """A role-bearing mention found in extraction text."""
 
     entity_text: str
-    normalized_name: str | None
-    ontology_id: str | None
-    ontology_source: str | None
     start_offset: int
     end_offset: int
     confidence: float
     text_unit: TextUnit
     id: int | None = None
+
+
+@dataclass
+class EntityNormalization:
+    """A normalizer result for one extracted entity mention."""
+
+    entity: ExtractedEntity
+    normalizer_name: str
+    normalizer_version: str | None
+    matched_text: str | None
+    normalized_name: str | None
+    ontology_source: str | None
+    ontology_id: str | None
+    score: float | None
+    match_status: str
+    id: int | None = None
+
+
+@dataclass(frozen=True)
+class EntityNormalizationTarget:
+    """An extracted entity plus local text context for normalization."""
+
+    entity: ExtractedEntity
+    context_text: str | None
 
 
 @dataclass
@@ -72,6 +93,7 @@ class ExtractionResult:
 
     run_id: int | None
     entities: list[ExtractedEntity] = field(default_factory=list)
+    normalizations: list[EntityNormalization] = field(default_factory=list)
     relations: list[ExposureOutcomeRelation] = field(default_factory=list)
     evidence: list[RelationEvidence] = field(default_factory=list)
     status: str = "completed"
