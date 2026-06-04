@@ -24,6 +24,11 @@ The notebooks should import that logic and act as thin interactive entry points.
   `data/pipeline.db`.
 - `notebooks/entity_normalization_gilda.example.ipynb`: tracked template for running
   Gilda entity normalization against extracted entities in `data/pipeline.db`.
+  Runs are tracked in `normalization_runs`, with mention-level outputs stored in
+  `entity_normalizations`.
+- `notebooks/full_pipeline_test.example.ipynb`: tracked template for running
+  literature retrieval, rule-based extraction, and optional entity normalization
+  in one integration-test notebook.
 - `probes/gilda_grounding_probe.py`: manual script for inspecting Gilda grounding
   candidates, scores, namespace priority, and review thresholds.
 
@@ -48,3 +53,7 @@ runs against the pipeline database. The local notebook is ignored by Git.
 Copy `notebooks/entity_normalization_gilda.example.ipynb` to
 `notebooks/entity_normalization_gilda.ipynb` for local Gilda normalization runs against
 the pipeline database. The local notebook is ignored by Git.
+
+Copy `notebooks/full_pipeline_test.example.ipynb` to
+`notebooks/full_pipeline_test.ipynb` for local full-pipeline test runs. The local
+notebook is ignored by Git.

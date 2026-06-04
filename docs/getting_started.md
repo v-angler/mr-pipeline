@@ -113,6 +113,19 @@ Run `tests/notebooks/exposure_outcome_rule_based_database.ipynb` to read stored
 entities, relations, evidence, and run metadata back to the same database.
 Repeated runs create new `extraction_runs` rows.
 
+## Full Pipeline Test
+
+To test literature retrieval, rule-based extraction, and optional entity
+normalization in one notebook, create a local full-pipeline notebook:
+
+```bash
+cp tests/notebooks/full_pipeline_test.example.ipynb tests/notebooks/full_pipeline_test.ipynb
+```
+
+Run `tests/notebooks/full_pipeline_test.ipynb`. By default it reuses the
+configured `data/pipeline.db`, does not delete existing data, and uses `noop`
+normalization so it can validate the pipeline structure without calling Gilda.
+
 ## Gilda Entity Normalization
 
 After Stage 2 extraction has written `extracted_entities`, create a local Gilda
@@ -123,7 +136,8 @@ cp tests/notebooks/entity_normalization_gilda.example.ipynb tests/notebooks/enti
 ```
 
 Run `tests/notebooks/entity_normalization_gilda.ipynb` to normalize extracted entity
-mentions and persist selected results to `entity_normalizations`. The Gilda
+mentions and persist run metadata to `normalization_runs` plus selected mention-level
+results to `entity_normalizations`. The Gilda
 configuration lives under `entity_normalization.gilda` in `config/default.yml`
 and can be overridden in `config/local.yml`. Method-specific mention rewrite
 and review rules live in `config/entity_normalization/gilda_rules.yml`.

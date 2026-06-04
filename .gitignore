@@ -81,6 +81,8 @@ tests/notebooks/literature_retrieval.ipynb
 tests/notebooks/exposure_outcome_extraction.ipynb
 tests/notebooks/exposure_outcome_rule_based_database.ipynb
 tests/notebooks/entity_normalization_gilda.ipynb
+tests/notebooks/full_pipeline_test.ipynb
+tests/notebooks/*copy.ipynb
 
 # IPython
 profile_default/
