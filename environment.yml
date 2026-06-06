@@ -27,4 +27,6 @@ dependencies:
   - sqlalchemy
   - uvicorn
   - pip:
+      - genal-python
       - gilda
+      - ieugwaspy

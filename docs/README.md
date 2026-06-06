@@ -7,6 +7,8 @@ MR pipeline.
 
 - `getting_started.md`: local setup, NCBI configuration, literature retrieval,
   and Datasette database browsing.
+- `mr_analysis_environment.md`: Python-first MR analysis environment notes for
+  OpenGWAS access and Genal setup.
 - `../tests/notebooks/exposure_outcome_extraction.example.ipynb`: smoke-test notebook for
   Stage 2 database persistence using an injected fake extractor.
 - `uml/use_case_diagram.puml`: project-level use case diagram.

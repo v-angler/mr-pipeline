@@ -24,6 +24,17 @@ Register the environment as a Jupyter kernel:
 python -m ipykernel install --user --name mr-pipeline --display-name "Python (mr-pipeline)"
 ```
 
+The environment includes the Python packages planned for the first MR analysis
+implementation:
+
+- `ieugwaspy` for OpenGWAS API access
+- `genal-python`, imported as `genal`, for GWAS summary-data processing and MR
+  analysis
+
+Some Genal workflows, especially clumping and proxy lookup, require PLINK v2.0
+and reference data. Treat those as MR-stage local setup until the first
+`mr_analysis` adapter is implemented.
+
 ## Configuration
 
 Create a local configuration file:
