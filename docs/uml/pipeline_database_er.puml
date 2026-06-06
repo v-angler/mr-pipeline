@@ -108,6 +108,17 @@ entity "entity_normalizations" as entity_normalizations {
   created_at : TEXT
 }
 
+entity "entity_normalization_reviews" as entity_normalization_reviews {
+  * id : INTEGER <<PK>>
+  --
+  entity_normalization_id : INTEGER <<FK, UNIQUE, INDEX>>
+  review_status : TEXT <<INDEX>>
+  review_note : TEXT
+  reviewer : TEXT
+  created_at : TEXT
+  updated_at : TEXT
+}
+
 entity "normalization_runs" as normalization_runs {
   * id : INTEGER <<PK>>
   --
@@ -154,6 +165,7 @@ extraction_runs |o--o{ normalization_runs : optionally_normalized_by
 literature_sections ||--o{ extracted_entities : source
 normalization_runs ||--o{ entity_normalizations : produces
 extracted_entities ||--o{ entity_normalizations : normalized_as
+entity_normalizations ||--o| entity_normalization_reviews : reviewed_as
 extracted_entities ||--o{ exposure_outcome_relations : exposure
 extracted_entities ||--o{ exposure_outcome_relations : outcome
 exposure_outcome_relations ||--o{ relation_evidence : supported_by

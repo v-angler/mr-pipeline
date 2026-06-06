@@ -142,6 +142,20 @@ configuration lives under `entity_normalization.gilda` in `config/default.yml`
 and can be overridden in `config/local.yml`. Method-specific mention rewrite
 and review rules live in `config/entity_normalization/gilda_rules.yml`.
 
+## WebUI
+
+Run the local WebUI from the project root:
+
+```bash
+PYTHONPATH=src uvicorn webui.app:app --reload
+```
+
+Open <http://127.0.0.1:8000> to browse stored literature, run extraction and
+normalization workflows, review entity normalization results, inspect run
+history, and view the merged configuration. The WebUI attempts to start
+Datasette on <http://127.0.0.1:8001> when the configured SQLite database exists.
+The Database page also shows the manual Datasette command and a fallback link.
+
 ## Database Browsing
 
 After records have been saved to `data/pipeline.db`, inspect the database with

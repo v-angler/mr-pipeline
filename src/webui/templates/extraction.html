@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Extraction · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>Extraction</h1>
+    <p>Plain text trial and database batch runs</p>
+  </div>
+</section>
+
+<section class="two-column">
+  <div>
+    <div class="section-title"><h2>Plain Text</h2></div>
+    <form class="tool-form" method="post" action="/extraction/plain-text">
+      <label>
+        Text
+        <textarea name="plain_text" rows="9">{{ plain_text }}</textarea>
+      </label>
+      {% include "partials/extraction_options.html" %}
+      <button type="submit">Run plain text extraction</button>
+    </form>
+  </div>
+
+  <div>
+    <div class="section-title"><h2>Database Batch</h2></div>
+    <form class="tool-form" method="post" action="/extraction/database">
+      {% include "partials/extraction_options.html" %}
+      <label class="check-row">
+        <input type="checkbox" name="normalize_entities">
+        Normalize entities after extraction
+      </label>
+      <label>
+        Normalizer
+        <select name="normalization_method_type">
+          <option value="noop">noop</option>
+          <option value="gilda">gilda</option>
+        </select>
+      </label>
+      <button type="submit">Run database extraction</button>
+    </form>
+  </div>
+</section>
+
+{% if plain_text_result %}
+  <section>
+    <div class="section-title">
+      <h2>Plain Text Result</h2>
+      <span>{{ plain_text_result.relation_count }} relations · {{ plain_text_result.entity_count }} entities</span>
+    </div>
+    {% include "partials/relation_table.html" with context %}
+  </section>
+{% endif %}
+
+<section>
+  <div class="section-title"><h2>Recent Extraction Runs</h2><a href="/runs">All runs</a></div>
+  {% if recent_extraction_runs %}
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Method</th>
+          <th>Status</th>
+          <th>Records</th>
+          <th>Entities</th>
+          <th>Relations</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for run in recent_extraction_runs %}
+          <tr>
+            <td>{{ run.id }}</td>
+            <td>{{ run.method_type }}</td>
+            <td>{{ run.status }}</td>
+            <td>{{ run.record_count }}</td>
+            <td>{{ run.entity_count }}</td>
+            <td>{{ run.relation_count }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">No extraction runs.</p>
+  {% endif %}
+</section>
+{% endblock %}
+

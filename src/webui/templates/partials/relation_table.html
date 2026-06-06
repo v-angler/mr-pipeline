@@ -1,0 +1,28 @@
+{% set result = plain_text_result if plain_text_result else {"relations": relations} %}
+{% if result.relations %}
+  <table>
+    <thead>
+      <tr>
+        <th>Exposure</th>
+        <th>Outcome</th>
+        <th>Sign</th>
+        <th>Confidence</th>
+        <th>Evidence</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for relation in result.relations %}
+        <tr>
+          <td>{{ relation.exposure_text }}</td>
+          <td>{{ relation.outcome_text }}</td>
+          <td>{{ relation.effect_sign }}</td>
+          <td>{{ "%.2f"|format(relation.confidence) }}</td>
+          <td>{{ relation.evidence_text or "" }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% else %}
+  <p class="empty">No relations.</p>
+{% endif %}
+

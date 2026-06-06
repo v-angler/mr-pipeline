@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Config · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>Config</h1>
+    <p>{{ local_path }}</p>
+  </div>
+  <span class="status-pill {% if local_exists %}ok{% else %}muted{% endif %}">
+    {% if local_exists %}Local config found{% else %}No local config{% endif %}
+  </span>
+</section>
+
+<section class="two-column">
+  <div>
+    <div class="section-title"><h2>Merged Configuration</h2></div>
+    <pre class="config-block">{{ merged_config_yaml }}</pre>
+  </div>
+  <aside>
+    <div class="section-title"><h2>Missing Local Keys</h2></div>
+    {% if missing_local_keys %}
+      <ul class="plain-list">
+        {% for key in missing_local_keys %}
+          <li><code>{{ key }}</code></li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="empty">No missing local keys.</p>
+    {% endif %}
+  </aside>
+</section>
+{% endblock %}

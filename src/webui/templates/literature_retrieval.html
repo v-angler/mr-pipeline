@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Literature Retrieval · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>Literature Retrieval</h1>
+    <p>PubMed / PMC query</p>
+  </div>
+</section>
+
+<form class="tool-form" method="post" action="/literature-retrieval">
+  <label>
+    Query
+    <input type="text" name="query" value="{{ query }}" required>
+  </label>
+  <div class="form-row">
+    <label>
+      Max records
+      <input type="number" name="max_records" value="{{ max_records }}" min="1" max="500">
+    </label>
+    <label class="check-row">
+      <input type="checkbox" name="save_to_database" {% if save_to_database %}checked{% endif %}>
+      Save to database
+    </label>
+  </div>
+  <button type="submit">Run retrieval</button>
+</form>
+
+{% if result %}
+  <section>
+    <div class="section-title">
+      <h2>Retrieved Records</h2>
+      <span>{{ result.record_count }} records</span>
+    </div>
+    {% if result.records %}
+      <table>
+        <thead>
+          <tr>
+            <th>PMID</th>
+            <th>PMCID</th>
+            <th>Year</th>
+            <th>Sections</th>
+            <th>Title</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for record in result.records %}
+            <tr>
+              <td>{{ record.pmid or "" }}</td>
+              <td>{{ record.pmcid or "" }}</td>
+              <td>{{ record.publication_year or "" }}</td>
+              <td>{{ record.section_count }}</td>
+              <td>{{ record.title }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No records returned.</p>
+    {% endif %}
+  </section>
+{% endif %}
+{% endblock %}
+

@@ -1,0 +1,74 @@
+<section id="review-card">
+  <div class="section-title">
+    <h2>Normalization Review</h2>
+    {% if selected_normalization_run_id %}
+      <span>Run #{{ selected_normalization_run_id }}</span>
+    {% endif %}
+  </div>
+  {% if message %}
+    <div class="notice success">{{ message }}</div>
+  {% endif %}
+  {% if error %}
+    <div class="notice error">{{ error }}</div>
+  {% endif %}
+  {% if review_item %}
+    <article class="review-panel">
+      <div class="review-grid">
+        <div>
+          <span class="label">Mention</span>
+          <strong>{{ review_item.entity_text }}</strong>
+        </div>
+        <div>
+          <span class="label">Matched</span>
+          <strong>{{ review_item.matched_text or "No match" }}</strong>
+        </div>
+        <div>
+          <span class="label">Normalized</span>
+          <strong>{{ review_item.normalized_name or "Unresolved" }}</strong>
+        </div>
+        <div>
+          <span class="label">Ontology</span>
+          <strong>{{ review_item.ontology_source or "" }}{% if review_item.ontology_id %}:{{ review_item.ontology_id }}{% endif %}</strong>
+        </div>
+        <div>
+          <span class="label">Score</span>
+          <strong>{% if review_item.score is not none %}{{ "%.3f"|format(review_item.score) }}{% else %}NA{% endif %}</strong>
+        </div>
+        <div>
+          <span class="label">Status</span>
+          <strong>{{ review_item.match_status }}</strong>
+        </div>
+      </div>
+
+      <div class="context-box">
+        <p class="meta">{{ review_item.title }} · {{ review_item.section_title or review_item.section_type }}</p>
+        {% if review_item.evidence_text %}
+          <p>{{ review_item.evidence_text }}</p>
+        {% else %}
+          <p>{{ review_item.context.before }}<mark>{{ review_item.context.mention }}</mark>{{ review_item.context.after }}</p>
+        {% endif %}
+      </div>
+
+      <form class="review-actions" method="post" action="/normalization/review/{{ review_item.normalization_id }}"
+            hx-post="/normalization/review/{{ review_item.normalization_id }}" hx-target="#review-card" hx-swap="outerHTML">
+        <input type="hidden" name="normalization_run_id" value="{{ selected_normalization_run_id }}">
+        <label>
+          Reviewer
+          <input type="text" name="reviewer" value="local">
+        </label>
+        <label>
+          Note
+          <input type="text" name="review_note" placeholder="Optional note">
+        </label>
+        <div class="button-row">
+          {% for status in review_statuses %}
+            <button type="submit" name="review_status" value="{{ status }}">{{ status }}</button>
+          {% endfor %}
+        </div>
+      </form>
+    </article>
+  {% else %}
+    <p class="empty">No unreviewed normalization results.</p>
+  {% endif %}
+</section>
+

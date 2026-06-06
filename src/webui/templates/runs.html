@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Runs · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>Runs</h1>
+    <p>Extraction and normalization history</p>
+  </div>
+</section>
+
+<section>
+  <div class="section-title"><h2>Extraction Runs</h2></div>
+  {% if extraction_runs %}
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Method</th>
+          <th>Status</th>
+          <th>Records</th>
+          <th>Entities</th>
+          <th>Relations</th>
+          <th>Started</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for run in extraction_runs %}
+          <tr>
+            <td>{{ run.id }}</td>
+            <td>{{ run.method_type }}</td>
+            <td>{{ run.status }}</td>
+            <td>{{ run.record_count }}</td>
+            <td>{{ run.entity_count }}</td>
+            <td><a href="/relations?extraction_run_id={{ run.id }}">{{ run.relation_count }}</a></td>
+            <td>{{ run.started_at }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">No extraction runs.</p>
+  {% endif %}
+</section>
+
+<section>
+  <div class="section-title"><h2>Normalization Runs</h2></div>
+  {% if normalization_runs %}
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Extraction</th>
+          <th>Method</th>
+          <th>Normalizer</th>
+          <th>Status</th>
+          <th>Results</th>
+          <th>Reviewed</th>
+          <th>Started</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for run in normalization_runs %}
+          <tr>
+            <td><a href="/normalization?normalization_run_id={{ run.id }}">{{ run.id }}</a></td>
+            <td>{{ run.extraction_run_id or "" }}</td>
+            <td>{{ run.method_type }}</td>
+            <td>{{ run.normalizer_name }}</td>
+            <td>{{ run.status }}</td>
+            <td>{{ run.result_count }}</td>
+            <td>{{ run.review_count }}</td>
+            <td>{{ run.started_at }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">No normalization runs.</p>
+  {% endif %}
+</section>
+{% endblock %}
+

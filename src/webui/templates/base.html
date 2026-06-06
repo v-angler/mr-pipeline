@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}MR Pipeline{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='/styles.css') }}">
+    <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <a class="brand" href="/">MR Pipeline</a>
+      <nav class="nav">
+        {% for group in nav_groups %}
+          {% if group.children %}
+            {% set ns = namespace(active=false) %}
+            {% for href, label in group.children %}
+              {% if current_path == href %}
+                {% set ns.active = true %}
+              {% endif %}
+            {% endfor %}
+            <div class="nav-dropdown">
+              <button type="button" class="nav-link nav-trigger {% if ns.active %}active{% endif %}">
+                {{ group.label }}
+              </button>
+              <div class="dropdown-menu">
+                {% for href, label in group.children %}
+                  <a href="{{ href }}" class="dropdown-link {% if current_path == href %}active{% endif %}">{{ label }}</a>
+                {% endfor %}
+              </div>
+            </div>
+          {% else %}
+            <a href="{{ group.href }}" class="nav-link {% if current_path == group.href %}active{% endif %}">{{ group.label }}</a>
+          {% endif %}
+        {% endfor %}
+      </nav>
+    </header>
+    <main class="page-shell">
+      {% if message %}
+        <div class="notice success">{{ message }}</div>
+      {% endif %}
+      {% if error %}
+        <div class="notice error">{{ error }}</div>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </body>
+</html>

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Relations · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>Relations</h1>
+    <p>Exposure-outcome candidates and evidence</p>
+  </div>
+</section>
+
+<form class="filter-bar" method="get" action="/relations">
+  <select name="extraction_run_id">
+    <option value="">All extraction runs</option>
+    {% for run in extraction_runs %}
+      <option value="{{ run.id }}" {% if extraction_run_id == run.id %}selected{% endif %}>#{{ run.id }} · {{ run.method_type }}</option>
+    {% endfor %}
+  </select>
+  <input type="number" name="limit" value="{{ limit }}" min="1" max="500">
+  <button type="submit">Apply</button>
+</form>
+
+{% if relations %}
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>Run</th>
+        <th>Exposure</th>
+        <th>Outcome</th>
+        <th>Sign</th>
+        <th>Confidence</th>
+        <th>Evidence</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for relation in relations %}
+        <tr>
+          <td>{{ relation.id }}</td>
+          <td>{{ relation.extraction_run_id }}</td>
+          <td>{{ relation.exposure_text }}</td>
+          <td>{{ relation.outcome_text }}</td>
+          <td>{{ relation.effect_sign }}</td>
+          <td>{{ "%.2f"|format(relation.confidence) }}</td>
+          <td>{{ relation.evidence_text or "" }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% else %}
+  <p class="empty">No relations.</p>
+{% endif %}
+{% endblock %}
+

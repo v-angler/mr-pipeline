@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>Dashboard</h1>
+    <p>{{ database_path }}</p>
+  </div>
+  <span class="status-pill {% if database_exists %}ok{% else %}muted{% endif %}">
+    {% if database_exists %}Database found{% else %}No database{% endif %}
+  </span>
+</section>
+
+<section class="metrics-grid">
+  <div class="metric"><span>Literature</span><strong>{{ stats.literature_records }}</strong></div>
+  <div class="metric"><span>Sections</span><strong>{{ stats.literature_sections }}</strong></div>
+  <div class="metric"><span>Extraction Runs</span><strong>{{ stats.extraction_runs }}</strong></div>
+  <div class="metric"><span>Normalization Runs</span><strong>{{ stats.normalization_runs }}</strong></div>
+  <div class="metric"><span>Relations</span><strong>{{ stats.relations }}</strong></div>
+  <div class="metric"><span>Reviews</span><strong>{{ stats.reviews }}</strong></div>
+</section>
+
+<section class="two-column">
+  <div>
+    <div class="section-title">
+      <h2>Recent Extraction Runs</h2>
+      <a href="/runs">All runs</a>
+    </div>
+    {% if recent_extraction_runs %}
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Method</th>
+            <th>Status</th>
+            <th>Records</th>
+            <th>Relations</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for run in recent_extraction_runs %}
+            <tr>
+              <td>{{ run.id }}</td>
+              <td>{{ run.method_type }}</td>
+              <td><span class="status-pill compact">{{ run.status }}</span></td>
+              <td>{{ run.record_count }}</td>
+              <td>{{ run.relation_count }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No extraction runs.</p>
+    {% endif %}
+  </div>
+
+  <div>
+    <div class="section-title">
+      <h2>Recent Normalization Runs</h2>
+      <a href="/normalization">Review</a>
+    </div>
+    {% if recent_normalization_runs %}
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Method</th>
+            <th>Status</th>
+            <th>Results</th>
+            <th>Reviewed</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for run in recent_normalization_runs %}
+            <tr>
+              <td>{{ run.id }}</td>
+              <td>{{ run.method_type }}</td>
+              <td><span class="status-pill compact">{{ run.status }}</span></td>
+              <td>{{ run.result_count }}</td>
+              <td>{{ run.review_count }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No normalization runs.</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}
+

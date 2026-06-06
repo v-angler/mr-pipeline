@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Database · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>Database</h1>
+    <p>{{ database_path }}</p>
+  </div>
+  <a class="button-link" href="{{ datasette_url }}" target="_blank" rel="noreferrer">Open Datasette</a>
+</section>
+
+<section class="database-panel">
+  <div class="datasette-toolbar">
+    <code>{{ datasette_command }}</code>
+    <span class="status-pill {% if database_exists %}ok{% else %}muted{% endif %}">
+      Datasette: {{ datasette_status }}
+    </span>
+  </div>
+  {% if datasette_status in ["missing_database", "missing_command", "failed", "disabled"] %}
+    <div class="notice error">
+      Datasette is not available from the WebUI. Start it manually with the command above, then use the fallback link.
+    </div>
+  {% endif %}
+  <iframe src="{{ datasette_url }}" title="Datasette database browser"></iframe>
+  <p class="fallback-line">
+    <a href="{{ datasette_url }}" target="_blank" rel="noreferrer">Open Datasette in a new page</a>
+  </p>
+</section>
+{% endblock %}

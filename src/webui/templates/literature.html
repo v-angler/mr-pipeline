@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Literature · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>Literature</h1>
+    <p>Stored records and sections</p>
+  </div>
+</section>
+
+<form class="filter-bar" method="get" action="/literature">
+  <input type="search" name="q" value="{{ query }}" placeholder="Search title, PMID, PMCID, DOI">
+  <input type="number" name="limit" value="{{ limit }}" min="1" max="500">
+  <button type="submit">Search</button>
+</form>
+
+{% if records %}
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>PMID</th>
+        <th>Year</th>
+        <th>Text</th>
+        <th>Sections</th>
+        <th>Title</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for record in records %}
+        <tr>
+          <td><a href="/literature/{{ record.id }}">{{ record.id }}</a></td>
+          <td>{{ record.pmid or "" }}</td>
+          <td>{{ record.publication_year or "" }}</td>
+          <td>{{ record.available_text_level }}</td>
+          <td>{{ record.section_count }}</td>
+          <td><a href="/literature/{{ record.id }}">{{ record.title }}</a></td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% else %}
+  <p class="empty">No literature records.</p>
+{% endif %}
+{% endblock %}
+

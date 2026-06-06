@@ -10,6 +10,9 @@ MR pipeline.
 - `../tests/notebooks/exposure_outcome_extraction.example.ipynb`: smoke-test notebook for
   Stage 2 database persistence using an injected fake extractor.
 - `uml/use_case_diagram.puml`: project-level use case diagram.
+- `uml/pipeline_component.puml`: overall component diagram linking literature
+  mining, exposure-outcome extraction, entity normalization, MR analysis,
+  local storage, and user-facing review/result interfaces.
 - `uml/biomedical_literature_activity.puml`: activity diagram for biomedical
   literature mining.
 - `uml/biomedical_literature_component.puml`: component diagram for the
@@ -19,6 +22,8 @@ MR pipeline.
   exposure/outcome extraction.
 - `uml/exposure_outcome_component.puml`: planned component diagram for Stage 2
   exposure/outcome extraction.
+- `uml/webui_component.puml`: component diagram for the local FastAPI/Jinja2/HTMX
+  pipeline workbench.
 - `uml/pipeline_database_er.puml`: Crow's Foot ER diagram for the planned
   pipeline SQLite schema, including literature storage, extraction metadata,
   and extraction results.
@@ -121,6 +126,28 @@ sections, so this table stores mentions rather than a global concept catalog.
 methods such as Gilda or QuickUMLS. Normalization results are kept separate
 from extracted mentions so multiple methods can be compared against the same
 `extracted_entities` row.
+
+`entity_normalization_reviews` stores human review decisions for normalization
+results. This keeps manual labels such as `correct`, `broad`, `wrong`, and
+`unsure` separate from the normalizer's original `match_status`.
+
+Suggested `entity_normalization_reviews.review_status` values are:
+
+- `correct`: the normalized concept is an appropriate match for the extracted
+  entity mention in context.
+- `broad`: the normalized concept is related but too general, such as mapping a
+  phrase about uric acid production to the broader concept `uric acid`.
+- `wrong`: the normalized concept is incorrect for the mention or context.
+- `unsure`: the reviewer cannot confidently decide from the available evidence.
+
+These human review labels are intentionally separate from
+`entity_normalizations.match_status`, which records the normalizer's automatic
+decision such as accepted, needs review, variant match, or unresolved. The human
+labels are used for later error analysis and method evaluation.
+
+TODO: Add relation-level human review later. A future review table should
+separately assess whether an extracted exposure-outcome relation, exposure
+entity, outcome entity, effect sign, and evidence span are correct.
 
 `exposure_outcome_relations` stores candidate exposure/outcome pairs. Exposure
 and outcome are both references to `extracted_entities` because a stored entity

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Literature Detail · MR Pipeline{% endblock %}
+
+{% block content %}
+{% if detail %}
+  {% set record = detail.record %}
+  <section class="page-heading">
+    <div>
+      <h1>{{ record.title }}</h1>
+      <p>PMID {{ record.pmid or "NA" }} · PMCID {{ record.pmcid or "NA" }} · {{ record.journal or "Unknown journal" }}</p>
+    </div>
+    <span class="status-pill">{{ record.available_text_level }}</span>
+  </section>
+
+  <section class="two-column">
+    <div>
+      <div class="section-title"><h2>Sections</h2><span>{{ detail.sections|length }}</span></div>
+      {% for section in detail.sections %}
+        <article class="record-block">
+          <h3>{{ section.section_title or section.section_type }}</h3>
+          <p class="meta">#{{ section.section_order }} · {{ section.section_type }}</p>
+          <p>{{ section.section_preview }}</p>
+        </article>
+      {% endfor %}
+    </div>
+    <aside>
+      <div class="section-title"><h2>Terms</h2></div>
+      {% if detail.terms %}
+        <ul class="tag-list">
+          {% for term in detail.terms %}
+            <li>{{ term.term_type }}: {{ term.term }}</li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="empty">No terms.</p>
+      {% endif %}
+
+      <div class="section-title"><h2>Authors</h2></div>
+      {% if detail.authors %}
+        <ol class="plain-list">
+          {% for author in detail.authors %}
+            <li>{{ author.normalized_name or (author.fore_name ~ " " ~ author.last_name) }}</li>
+          {% endfor %}
+        </ol>
+      {% else %}
+        <p class="empty">No authors.</p>
+      {% endif %}
+    </aside>
+  </section>
+{% else %}
+  <section class="page-heading"><h1>Record {{ record_id }} not found</h1></section>
+{% endif %}
+{% endblock %}
+
