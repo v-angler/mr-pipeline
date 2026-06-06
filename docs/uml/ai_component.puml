@@ -1,0 +1,53 @@
+@startuml ai-component
+title Shared AI Component Diagram
+
+left to right direction
+skinparam componentStyle rectangle
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam shadowing false
+
+skinparam component {
+  BackgroundColor White
+  BorderColor #444444
+}
+
+actor "Pipeline User" as User
+
+package "Shared AI Layer\nsrc/ai" {
+  component "AI Config\nmerged YAML settings" as AIConfig
+  component "AI Client Factory\ncreate_ai_client" as Factory
+  component "Provider-Neutral Interface\nAIClient.generate" as Interface
+  component "Structured Models\nAIRequest / AIResponse" as Models
+  component "Prompt Templates\nstable cached prefixes\nand task payloads" as Prompts
+  component "Disabled Client\nsafe default" as Disabled
+  component "Provider Client\nDeepSeek / local model\nfuture implementation" as Provider
+}
+
+package "Pipeline Modules" {
+  component "Exposure-Outcome Extraction\nAI-assisted relation extraction" as Extraction
+  component "Entity Normalization\nAI reranking of Gilda candidates" as Normalization
+  component "MR Trait Matching\nAI-assisted GWAS dataset selection" as TraitMatching
+}
+
+database "SQLite\nfuture AI call logs" as SQLite
+cloud "External AI Provider\nor local model runtime" as ExternalProvider
+
+User --> AIConfig : sets local config
+AIConfig --> Factory : provider, model,\ntimeout, retries
+AIConfig --> Prompts : task prompt versions\nand templates
+Factory --> Disabled : returns when disabled
+Factory --> Provider : returns when enabled\nand implemented
+Provider ..|> Interface
+Disabled ..|> Interface
+Prompts --> Models : builds AIRequest
+Models --> Interface : request / response payloads
+
+Extraction --> Interface : structured extraction tasks
+Normalization --> Interface : grounding review tasks
+TraitMatching --> Interface : trait matching tasks
+
+Provider --> ExternalProvider : model request
+Interface --> SQLite : optional call metadata\nand outputs
+
+@enduml
