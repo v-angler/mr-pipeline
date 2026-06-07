@@ -154,6 +154,101 @@ entity "relation_evidence" as relation_evidence {
   end_offset : INTEGER
 }
 
+entity "gwas_datasets" as gwas_datasets {
+  * id : INTEGER <<PK>>
+  --
+  provider : TEXT <<INDEX>>
+  provider_dataset_id : TEXT <<INDEX>>
+  trait_name : TEXT <<INDEX>>
+  population : TEXT <<INDEX>>
+  sample_size : INTEGER
+  case_count : INTEGER
+  control_count : INTEGER
+  genome_build : TEXT
+  metadata_json : TEXT
+  retrieved_at : TEXT
+  --
+  UNIQUE(provider, provider_dataset_id)
+}
+
+entity "mr_runs" as mr_runs {
+  * id : INTEGER <<PK>>
+  --
+  relation_id : INTEGER <<FK, INDEX>>
+  status : TEXT <<INDEX>>
+  failure_reason : TEXT <<INDEX>>
+  failure_message : TEXT
+  config_json : TEXT
+  started_at : TEXT
+  finished_at : TEXT
+  instrument_count : INTEGER
+  harmonized_snp_count : INTEGER
+}
+
+entity "mr_gwas_dataset_selections" as mr_gwas_dataset_selections {
+  * id : INTEGER <<PK>>
+  --
+  mr_run_id : INTEGER <<FK, INDEX>>
+  gwas_dataset_id : INTEGER <<FK, INDEX>>
+  role : TEXT <<INDEX>>
+  entity_normalization_id : INTEGER <<FK, INDEX>>
+  match_status : TEXT <<INDEX>>
+  confidence : REAL
+  query_json : TEXT
+  ai_reasoning_summary : TEXT
+  created_at : TEXT
+  --
+  UNIQUE(mr_run_id, role)
+}
+
+entity "mr_instruments" as mr_instruments {
+  * id : INTEGER <<PK>>
+  --
+  mr_run_id : INTEGER <<FK, INDEX>>
+  snp : TEXT <<INDEX>>
+  effect_allele : TEXT
+  other_allele : TEXT
+  beta : REAL
+  standard_error : REAL
+  p_value : REAL
+  effect_allele_frequency : REAL
+  clumping_status : TEXT <<INDEX>>
+  --
+  UNIQUE(mr_run_id, snp, effect_allele, other_allele)
+}
+
+entity "mr_harmonized_snps" as mr_harmonized_snps {
+  * id : INTEGER <<PK>>
+  --
+  mr_run_id : INTEGER <<FK, INDEX>>
+  snp : TEXT <<INDEX>>
+  exposure_beta : REAL
+  exposure_standard_error : REAL
+  outcome_beta : REAL
+  outcome_standard_error : REAL
+  effect_allele : TEXT
+  other_allele : TEXT
+  harmonization_status : TEXT <<INDEX>>
+  remove_reason : TEXT
+  --
+  UNIQUE(mr_run_id, snp, effect_allele, other_allele)
+}
+
+entity "mr_results" as mr_results {
+  * id : INTEGER <<PK>>
+  --
+  mr_run_id : INTEGER <<FK, INDEX>>
+  method_name : TEXT <<INDEX>>
+  estimate : REAL
+  standard_error : REAL
+  p_value : REAL
+  snp_count : INTEGER
+  diagnostics_json : TEXT
+  created_at : TEXT
+  --
+  UNIQUE(mr_run_id, method_name)
+}
+
 literature_records ||--|{ literature_sections : contains
 literature_records ||--o{ literature_authorships : has
 authors ||--o{ literature_authorships : writes
@@ -170,5 +265,12 @@ extracted_entities ||--o{ exposure_outcome_relations : exposure
 extracted_entities ||--o{ exposure_outcome_relations : outcome
 exposure_outcome_relations ||--o{ relation_evidence : supported_by
 literature_sections ||--o{ relation_evidence : source
+exposure_outcome_relations ||--o{ mr_runs : analyzed_by
+mr_runs ||--o{ mr_gwas_dataset_selections : selects
+gwas_datasets ||--o{ mr_gwas_dataset_selections : selected_as
+entity_normalizations |o--o{ mr_gwas_dataset_selections : matched_from
+mr_runs ||--o{ mr_instruments : uses
+mr_runs ||--o{ mr_harmonized_snps : harmonizes
+mr_runs ||--o{ mr_results : produces
 
 @enduml

@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import pytest
+import yaml
 
 from ai import (
     AIMessage,
@@ -8,6 +11,9 @@ from ai import (
     load_ai_config,
     load_prompt_templates,
 )
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "default.yml"
 
 
 def test_load_ai_config_uses_defaults_when_missing():
@@ -20,29 +26,23 @@ def test_load_ai_config_uses_defaults_when_missing():
     assert ai_config.api_key is None
 
 
-def test_load_ai_config_reads_task_thinking_settings():
-    ai_config = load_ai_config(
-        {
-            "ai": {
-                "tasks": {
-                    "exposure_outcome_extraction": {
-                        "thinking_enabled": False,
-                        "reasoning_effort": None,
-                    },
-                    "gwas_trait_matching": {
-                        "thinking_enabled": True,
-                        "reasoning_effort": "high",
-                    },
-                },
-            }
-        }
-    )
+def test_load_ai_config_reads_default_task_thinking_settings():
+    with DEFAULT_CONFIG_PATH.open("r", encoding="utf-8") as config_file:
+        config = yaml.safe_load(config_file)
+
+    ai_config = load_ai_config(config)
 
     extraction_config = ai_config.task_config("exposure_outcome_extraction")
+    query_generation_config = ai_config.task_config("gwas_query_generation")
+    query_refinement_config = ai_config.task_config("gwas_query_refinement")
     trait_config = ai_config.task_config("gwas_trait_matching")
 
     assert extraction_config.thinking_enabled is False
     assert extraction_config.reasoning_effort is None
+    assert query_generation_config.thinking_enabled is False
+    assert query_generation_config.reasoning_effort is None
+    assert query_refinement_config.thinking_enabled is True
+    assert query_refinement_config.reasoning_effort == "high"
     assert trait_config.thinking_enabled is True
     assert trait_config.reasoning_effort == "high"
 

@@ -70,7 +70,7 @@ else (no)
   endif
 endif
 
-:Fetch exposure instruments\nfrom selected GWAS dataset;
+:Fetch exposure instruments\nfrom selected GWAS dataset\nusing OpenGWAS cache;
 
 if (Clumping required?) then (yes)
   :Run LD clumping\nwith Genal / PLINK;
@@ -79,7 +79,7 @@ else (no)
 endif
 
 if (Enough instruments?) then (yes)
-  :Fetch outcome SNP associations\nfor selected outcome GWAS;
+  :Fetch outcome SNP associations\nfor selected outcome GWAS\nusing OpenGWAS cache;
 else (no)
   :Store insufficient-instruments\nrun status;
   stop

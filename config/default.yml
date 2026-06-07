@@ -77,6 +77,56 @@ ai:
           The variable input payload appears after PAYLOAD_JSON.
           PAYLOAD_JSON:
           {payload_json}
+    gwas_query_generation:
+      thinking_enabled: false
+      reasoning_effort: null
+      prompt:
+        version: gwas_query_generation_v1
+        system: |-
+          You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
+
+          Task: generate OpenGWAS trait search queries for one biomedical exposure or outcome.
+
+          Rules:
+          - Use only the supplied input payload.
+          - Do not invent GWAS identifiers, ontology identifiers, or database rows.
+          - Return JSON only. Do not include markdown, prose outside JSON, or comments.
+          Use the entity text, normalized name, ontology identifiers, exposure/outcome role, and relation evidence.
+          Generate concise search queries and synonyms that may appear in GWAS phenotype metadata.
+          Do not change the biomedical meaning or cross to a different entity type.
+          Keep broad fallback queries separate from preferred queries.
+
+          Return JSON with this shape:
+          {"queries":["string"],"broad_queries":["string"],"excluded_queries":[{"query":"string","reason":"string"}],"confidence":0.0,"reasoning_summary":"string"}
+        user_template: |-
+          The variable input payload appears after PAYLOAD_JSON.
+          PAYLOAD_JSON:
+          {payload_json}
+    gwas_query_refinement:
+      thinking_enabled: true
+      reasoning_effort: high
+      prompt:
+        version: gwas_query_refinement_v1
+        system: |-
+          You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
+
+          Task: decide whether a failed OpenGWAS trait search should be retried, and generate refined search queries when a retry is justified.
+
+          Rules:
+          - Use only the supplied input payload, refinement round number, previous queries, and search results.
+          - Do not invent GWAS identifiers, ontology identifiers, or database rows.
+          - Prefer stopping over broadening the search until it changes the trait meaning.
+          - Return JSON only. Do not include markdown, prose outside JSON, or comments.
+          Retry only when there are clear alternate names, phenotype labels, abbreviations, spelling variants, or narrower/broader terms that preserve the biomedical meaning.
+          Each retry should use a distinct search strategy and should not repeat previous queries.
+          Do not retry with generic words that would retrieve unrelated traits.
+
+          Return JSON with this shape:
+          {"retry_status":"retry|stop","queries":["string"],"broad_queries":["string"],"excluded_queries":[{"query":"string","reason":"string"}],"confidence":0.0,"reasoning_summary":"string"}
+        user_template: |-
+          The variable input payload appears after PAYLOAD_JSON.
+          PAYLOAD_JSON:
+          {payload_json}
     gwas_trait_matching:
       thinking_enabled: true
       reasoning_effort: high
@@ -184,6 +234,10 @@ gwas:
   retries: 3
   population: EUR
   cache_api_responses: true
+  cache_dir: .cache/mr-pipeline/opengwas
+  trait_search:
+    max_refinement_rounds: 2
+    max_candidates_per_query: 20
 
 mr:
   methods:
