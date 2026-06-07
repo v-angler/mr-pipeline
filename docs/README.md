@@ -28,6 +28,8 @@ MR pipeline.
   exposure/outcome extraction.
 - `uml/exposure_outcome_component.puml`: planned component diagram for Stage 2
   exposure/outcome extraction.
+- `uml/mr_analysis_activity.puml`: activity diagram for converting selected
+  exposure-outcome relations into Genal-based MR analyses.
 - `uml/webui_component.puml`: component diagram for the local FastAPI/Jinja2/HTMX
   pipeline workbench.
 - `uml/pipeline_database_er.puml`: Crow's Foot ER diagram for the planned

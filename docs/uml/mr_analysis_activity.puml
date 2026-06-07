@@ -1,0 +1,119 @@
+@startuml mr-analysis-activity
+title MR Analysis Activity Diagram
+
+skinparam shadowing false
+
+start
+
+:Load runtime parameters\nand merged config;
+:Select candidate\nexposure-outcome relation;
+:Load relation evidence,\nentities, and normalized terms;
+
+if (Exposure and outcome\nterms available?) then (yes)
+  :Load AI task config and prompt\nfor gwas_query_generation;
+else (no)
+  :Record missing normalized\ntrait terms;
+  #red:Exit with unresolved\ntrait status;
+  stop
+endif
+
+fork
+  :Generate exposure GWAS\nsearch queries with AI;
+  :Search exposure GWAS traits\nwith generated queries;
+fork again
+  :Generate outcome GWAS\nsearch queries with AI;
+  :Search outcome GWAS traits\nwith generated queries;
+end fork
+
+while (Any required GWAS candidate\nlist missing and refinement\nrounds remain?) is (yes)
+  :Load AI task config and prompt\nfor gwas_query_refinement;
+  :Ask AI whether missing trait\nsearches should be retried;
+  if (AI returned refined\nqueries?) then (yes)
+    fork
+      :Regenerate exposure queries\nwhen exposure candidates are missing;
+      :Search exposure GWAS traits\nwith refined queries;
+    fork again
+      :Regenerate outcome queries\nwhen outcome candidates are missing;
+      :Search outcome GWAS traits\nwith refined queries;
+    end fork
+    :Increment query refinement\nround counter;
+  else (no)
+    :Record no matching\nGWAS datasets;
+    #red:Exit with no-trait-match status;
+    stop
+  endif
+endwhile (no)
+
+if (Exposure and outcome\nGWAS candidates found?) then (yes)
+  :Rank candidates by\nname match, ontology link,\npopulation, sample size,\nand availability;
+else (no)
+  :Record no matching\nGWAS datasets after refinement;
+  #red:Exit with no-trait-match status;
+  stop
+endif
+
+:Load AI task config and prompt\nfor gwas_trait_matching;
+:Build AI trait-matching payload\nwith normalized terms, role,\nevidence, and ranked candidates;
+:Send payload to AI trait matcher;
+:Parse selected GWAS datasets,\nconfidence, and reasoning summary;
+
+if (AI selected exposure and\noutcome GWAS datasets?) then (yes)
+  :Create MR run metadata;
+else (no)
+  if (AI returned uncertain\ntrait match?) then (yes)
+    :Store uncertain trait-match\nstatus and AI reasoning;
+    :Queue for later review\nor improved candidate search;
+    stop
+  else (no match)
+    :Store no suitable\nGWAS dataset status;
+    stop
+  endif
+endif
+
+:Fetch exposure instruments\nfrom selected GWAS dataset;
+
+if (Clumping required?) then (yes)
+  :Run LD clumping\nwith Genal / PLINK;
+else (no)
+  :Use available independent\ninstrument set;
+endif
+
+if (Enough instruments?) then (yes)
+  :Fetch outcome SNP associations\nfor selected outcome GWAS;
+else (no)
+  :Store insufficient-instruments\nrun status;
+  stop
+endif
+
+if (Outcome associations available?) then (yes)
+  :Prepare exposure and outcome\nsummary-data tables;
+else (no)
+  :Store missing-outcome-association\nrun status;
+  stop
+endif
+
+:Harmonize SNP alleles\nand effect directions;
+:Apply MR quality checks\nand remove unusable SNPs;
+
+if (Enough harmonized SNPs?) then (yes)
+  fork
+    :Run IVW;
+  fork again
+    :Run MR-Egger;
+  fork again
+    :Run weighted median;
+  fork again
+    :Run sensitivity analyses\nand pleiotropy checks;
+  end fork
+else (no)
+  :Store insufficient-harmonized-SNPs\nrun status;
+  stop
+endif
+
+:Combine estimates,\ndiagnostics, and plots;
+:Persist MR results,\nmethod outputs, and run status;
+:Show results in notebook\nor WebUI;
+
+stop
+
+@enduml
