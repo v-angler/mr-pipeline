@@ -1,0 +1,74 @@
+@startuml mr_analysis_component
+title MR Analysis Component Diagram
+
+left to right direction
+skinparam componentStyle rectangle
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam shadowing false
+
+skinparam component {
+  BackgroundColor White
+  BorderColor #444444
+}
+
+package "Runtime" {
+  component "Notebook / WebUI\ninputs, config,\nand shared services" as RuntimeContext <<planned>>
+}
+
+package "External MR Sources" {
+  cloud "OpenGWAS API\ntrait search and\nsummary statistics" as OpenGWAS
+}
+
+package "Local Storage" {
+  database "SQLite\npipeline.db" as SQLite
+  component "OpenGWAS Cache\n.cache/mr-pipeline/opengwas" as Cache
+}
+
+package "src/mr_analysis" as MRAnalysis {
+  component "workflow.py\nrun_mr_analysis()\norchestrates one relation" as Workflow <<planned>>
+  component "trait_matching.py\ngenerate/refine queries\nselect GWAS datasets" as TraitMatching <<planned>>
+  component "opengwas.py\nOpenGWAS client\nand response cache" as OpenGWASClient <<partial>>
+  component "preparation.py\nselect instruments,\nclump, fetch outcome,\nharmonize SNPs" as Preparation <<planned>>
+  component "methods.py\nrun MR methods\nand sensitivity checks" as Methods <<planned>>
+  component "database.py\ninitialize_mr_schema()\nstore run metadata\nand MR outputs" as Database <<implemented>>
+  component "models.py\nGWASDataset, MRRun,\nMRInstrument, MRResult" as Models <<implemented>>
+}
+
+RuntimeContext -[hidden]right- Workflow
+Workflow -[hidden]down- TraitMatching
+TraitMatching -[hidden]down- OpenGWASClient
+OpenGWASClient -[hidden]down- Preparation
+Preparation -[hidden]down- Methods
+Methods -[hidden]down- Database
+Database -[hidden]down- Models
+SQLite -[hidden]down- Cache
+
+RuntimeContext --> Workflow : starts analysis
+Workflow --> RuntimeContext : loads relation,\nevidence, config,\nand shared services
+Workflow --> TraitMatching : maps entities to GWAS traits
+Workflow --> Preparation : prepares MR inputs
+Workflow --> Methods : runs estimates
+Workflow --> Database : persists run status
+Workflow --> Models : returns result summary
+
+TraitMatching --> RuntimeContext : query generation,\nretry decision,\ntrait selection
+TraitMatching --> OpenGWASClient : searches candidates
+TraitMatching --> Database : stores selected datasets
+TraitMatching --> Models : creates selections
+
+OpenGWASClient --> OpenGWAS : requests when cache misses
+OpenGWASClient --> Cache : reads / writes API responses
+OpenGWASClient --> Models : creates GWASDataset
+
+Preparation --> OpenGWASClient : fetches instruments\nand outcome associations
+Preparation --> Database : stores instruments\nand harmonized SNPs
+Preparation --> Models : creates MR inputs
+
+Methods --> Database : stores estimates\nand diagnostics
+Methods --> Models : creates MRResult
+
+Database -left-> SQLite : reads / writes
+Database --> Models : stores dataclasses
+
+@enduml
