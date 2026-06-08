@@ -19,7 +19,14 @@ from .models import (
     MRResult,
     MRRun,
 )
-from .opengwas import OpenGWASCache, opengwas_cache_dir
+from .opengwas import (
+    OpenGWASCache,
+    OpenGWASClient,
+    OpenGWASError,
+    gwas_dataset_from_metadata,
+    normalize_gwasinfo_payload,
+    opengwas_cache_dir,
+)
 
 __all__ = [
     "GWASDataset",
@@ -29,10 +36,14 @@ __all__ = [
     "MRResult",
     "MRRun",
     "OpenGWASCache",
+    "OpenGWASClient",
+    "OpenGWASError",
     "create_mr_run",
     "finish_mr_run",
+    "gwas_dataset_from_metadata",
     "initialize_mr_schema",
     "load_mr_run",
+    "normalize_gwasinfo_payload",
     "opengwas_cache_dir",
     "store_gwas_dataset_selection",
     "store_mr_harmonized_snps",
