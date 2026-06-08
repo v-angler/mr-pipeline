@@ -35,6 +35,8 @@ The notebooks should import that logic and act as thin interactive entry points.
   trait metadata search results.
 - `probes/gwas_trait_matching_probe.py`: manual script for checking generated GWAS
   trait queries, merged candidates, scores, and ranking reasons.
+- `probes/mr_analysis_workflow_probe.py`: manual script for running a real
+  OpenGWAS-backed MR workflow probe from trait matching through MR estimates.
 
 Gilda runtime thresholds and namespace preferences are configured under
 `entity_normalization.gilda` in `config/default.yml`. Gilda-specific mention
