@@ -27,9 +27,17 @@ from .opengwas import (
     normalize_gwasinfo_payload,
     opengwas_cache_dir,
 )
+from .trait_matching import (
+    GWASTraitCandidate,
+    TraitMatchTarget,
+    find_gwas_trait_candidates,
+    generate_trait_queries,
+    score_gwas_trait_candidate,
+)
 
 __all__ = [
     "GWASDataset",
+    "GWASTraitCandidate",
     "MRGWASDatasetSelection",
     "MRHarmonizedSNP",
     "MRInstrument",
@@ -38,13 +46,17 @@ __all__ = [
     "OpenGWASCache",
     "OpenGWASClient",
     "OpenGWASError",
+    "TraitMatchTarget",
     "create_mr_run",
     "finish_mr_run",
+    "find_gwas_trait_candidates",
+    "generate_trait_queries",
     "gwas_dataset_from_metadata",
     "initialize_mr_schema",
     "load_mr_run",
     "normalize_gwasinfo_payload",
     "opengwas_cache_dir",
+    "score_gwas_trait_candidate",
     "store_gwas_dataset_selection",
     "store_mr_harmonized_snps",
     "store_mr_instruments",
