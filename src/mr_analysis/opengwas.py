@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import re
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -87,6 +89,7 @@ class HTTPSession(Protocol):
         *,
         headers: dict[str, str] | None = None,
         params: dict[str, Any] | None = None,
+        json: dict[str, Any] | None = None,
         timeout: int | float | None = None,
     ) -> Any:
         """Send a POST request."""
@@ -110,6 +113,7 @@ class OpenGWASClient:
         base_url: str = "https://api.opengwas.io/api",
         jwt: str | None = None,
         timeout_seconds: int = 60,
+        association_batch_size: int = 64,
         cache: OpenGWASCache | None = None,
         session: HTTPSession | None = None,
     ) -> None:
@@ -118,8 +122,11 @@ class OpenGWASClient:
             os.environ.get("OPENGWAS_JWT")
         )
         self.timeout_seconds = timeout_seconds
+        self.association_batch_size = max(1, association_batch_size)
         self.cache = cache
         self.session = session or requests.Session()
+        self.last_allowance_headers: dict[str, str] = {}
+        self._allowance_retry_after_until: datetime | None = None
 
     @classmethod
     def from_config(
@@ -135,6 +142,7 @@ class OpenGWASClient:
             base_url=str(gwas_config.get("base_url", "https://api.opengwas.io/api")),
             jwt=_clean_optional_string(gwas_config.get("opengwas_jwt")),
             timeout_seconds=int(gwas_config.get("timeout_seconds", 60)),
+            association_batch_size=int(gwas_config.get("association_batch_size", 64)),
             cache=OpenGWASCache.from_config(config, project_root),
             session=session,
         )
@@ -228,23 +236,38 @@ class OpenGWASClient:
         use_cache: bool = True,
     ) -> list[GWASSNPAssociation]:
         """Fetch SNP associations for one outcome GWAS dataset."""
-        if not variants:
+        unique_variants = _unique_non_empty_strings(variants)
+        if not unique_variants:
             return []
-        params = {
-            "variant": variants,
-            "id": [dataset_id],
-            "proxies": int(proxies),
-            "population": population,
-            "r2": r2,
-            "align_alleles": int(align_alleles),
-            "palindromes": int(palindromes),
-            "maf_threshold": maf_threshold,
-        }
-        rows = self._post_json_with_cache("associations", params, use_cache=use_cache)
-        return [
-            gwas_snp_association_from_metadata(row, default_dataset_id=dataset_id)
-            for row in normalize_opengwas_record_payload(rows)
-        ]
+
+        associations = []
+        for variant_batch in _batched(
+            unique_variants,
+            batch_size=self.association_batch_size,
+        ):
+            params = {
+                "variant": variant_batch,
+                "id": [dataset_id],
+                "proxies": int(proxies),
+                "population": population,
+                "r2": r2,
+                "align_alleles": int(align_alleles),
+                "palindromes": int(palindromes),
+                "maf_threshold": maf_threshold,
+            }
+            rows = self._post_json_with_cache(
+                "associations",
+                params,
+                use_cache=use_cache,
+            )
+            associations.extend(
+                gwas_snp_association_from_metadata(
+                    row,
+                    default_dataset_id=dataset_id,
+                )
+                for row in normalize_opengwas_record_payload(rows)
+            )
+        return associations
 
     def clump_variants(
         self,
@@ -272,6 +295,7 @@ class OpenGWASClient:
         return clumped_rsids_from_payload(payload)
 
     def _get_json(self, endpoint: str) -> Any:
+        self._raise_if_allowance_wait_active()
         url = f"{self.base_url}/{endpoint.strip('/')}"
         response = self.session.get(
             url,
@@ -298,11 +322,12 @@ class OpenGWASClient:
         return payload
 
     def _post_json(self, endpoint: str, params: dict[str, Any]) -> Any:
+        self._raise_if_allowance_wait_active()
         url = f"{self.base_url}/{endpoint.strip('/')}"
         response = self.session.post(
             url,
             headers=self._headers(),
-            params=params,
+            json=params,
             timeout=self.timeout_seconds,
         )
         return self._response_json(response)
@@ -313,11 +338,25 @@ class OpenGWASClient:
         return {"Authorization": f"Bearer {self.jwt}"}
 
     def _response_json(self, response: Any) -> Any:
+        self._record_allowance_headers(response)
         status_code = getattr(response, "status_code", None)
         if status_code == 401:
             raise OpenGWASError(
                 "OpenGWAS returned 401 Unauthorized. Set gwas.opengwas_jwt "
                 "in config/local.yml or export OPENGWAS_JWT."
+            )
+        if status_code == 429:
+            retry_after = self.last_allowance_headers.get("retry-after")
+            self._allowance_retry_after_until = _retry_after_until(retry_after)
+            detail = (
+                f" Retry after {retry_after} seconds."
+                if retry_after and retry_after.isdigit()
+                else f" Retry after {retry_after}." if retry_after else ""
+            )
+            raise OpenGWASError(
+                "OpenGWAS returned 429 Too Many Requests; allowance is exhausted."
+                f"{detail} Wait for the allowance window to reset before retrying. "
+                "Repeated 429 requests can temporarily block the account or IP."
             )
         if hasattr(response, "raise_for_status"):
             try:
@@ -325,6 +364,31 @@ class OpenGWASClient:
             except requests.HTTPError as error:
                 raise OpenGWASError(f"OpenGWAS request failed: {error}") from error
         return response.json()
+
+    def _record_allowance_headers(self, response: Any) -> None:
+        headers = getattr(response, "headers", None) or {}
+        allowance_headers = {
+            str(key).lower(): str(value)
+            for key, value in headers.items()
+            if str(key).lower().startswith("x-allowance-")
+            or str(key).lower() == "retry-after"
+        }
+        if allowance_headers:
+            self.last_allowance_headers = allowance_headers
+
+    def _raise_if_allowance_wait_active(self) -> None:
+        if self._allowance_retry_after_until is None:
+            return
+        now = datetime.now(timezone.utc)
+        if now >= self._allowance_retry_after_until:
+            self._allowance_retry_after_until = None
+            return
+        seconds = int((self._allowance_retry_after_until - now).total_seconds())
+        raise OpenGWASError(
+            "OpenGWAS allowance is exhausted. "
+            f"Retry after about {max(1, seconds)} seconds; "
+            "the client is blocking another request to avoid repeated 429 errors."
+        )
 
 
 def normalize_gwasinfo_payload(payload: Any) -> list[dict[str, Any]]:
@@ -508,6 +572,39 @@ def _optional_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _unique_non_empty_strings(values: list[str]) -> list[str]:
+    unique_values = []
+    seen = set()
+    for value in values:
+        text = str(value).strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        unique_values.append(text)
+    return unique_values
+
+
+def _batched(values: list[str], *, batch_size: int) -> list[list[str]]:
+    return [
+        values[index : index + batch_size]
+        for index in range(0, len(values), batch_size)
+    ]
+
+
+def _retry_after_until(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    if value.isdigit():
+        return datetime.now(timezone.utc) + timedelta(seconds=max(0, int(value)))
+    try:
+        retry_after = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if retry_after.tzinfo is None:
+        retry_after = retry_after.replace(tzinfo=timezone.utc)
+    return retry_after.astimezone(timezone.utc)
 
 
 def _clean_optional_string(value: Any) -> str | None:

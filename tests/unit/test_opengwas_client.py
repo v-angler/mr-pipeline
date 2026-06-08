@@ -125,6 +125,44 @@ def test_open_gwas_client_reports_missing_jwt_for_unauthorized_response():
         client.gwasinfo(use_cache=False)
 
 
+def test_open_gwas_client_reports_allowance_exhaustion():
+    client = OpenGWASClient(
+        jwt="test-token",
+        session=FakeSession(
+            [None],
+            status_code=429,
+            headers={
+                "Retry-After": "60",
+                "X-Allowance-Remaining": "0",
+            },
+        ),
+    )
+
+    with pytest.raises(OpenGWASError, match="Retry after 60 seconds"):
+        client.gwasinfo(use_cache=False)
+
+    assert client.last_allowance_headers == {
+        "retry-after": "60",
+        "x-allowance-remaining": "0",
+    }
+
+
+def test_open_gwas_client_blocks_requests_after_allowance_exhaustion():
+    session = FakeSession(
+        [None, {"ieu-a-2": {"trait": "Body mass index"}}],
+        status_code=429,
+        headers={"Retry-After": "60"},
+    )
+    client = OpenGWASClient(jwt="test-token", session=session)
+
+    with pytest.raises(OpenGWASError, match="429 Too Many Requests"):
+        client.gwasinfo(use_cache=False)
+    with pytest.raises(OpenGWASError, match="blocking another request"):
+        client.gwasinfo(use_cache=False)
+
+    assert len(session.calls) == 1
+
+
 def test_gwas_snp_association_from_metadata_maps_opengwas_fields():
     association = gwas_snp_association_from_metadata(
         {
@@ -197,6 +235,67 @@ def test_open_gwas_client_fetches_top_hits_associations_and_clumping():
     assert session.calls[0]["url"] == "https://api.opengwas.io/api/tophits"
     assert session.calls[1]["url"] == "https://api.opengwas.io/api/associations"
     assert session.calls[2]["url"] == "https://api.opengwas.io/api/ld/clump"
+    assert session.calls[1]["params"] is None
+    assert session.calls[1]["json"]["variant"] == ["rs1"]
+
+
+def test_open_gwas_client_batches_association_requests():
+    session = FakeSession(
+        [
+            {
+                "data": [
+                    {
+                        "id": "ieu-b-1",
+                        "rsid": "rs1",
+                        "ea": "A",
+                        "nea": "G",
+                        "beta": 0.1,
+                        "se": 0.02,
+                        "p": 0.001,
+                    },
+                    {
+                        "id": "ieu-b-1",
+                        "rsid": "rs2",
+                        "ea": "C",
+                        "nea": "T",
+                        "beta": 0.2,
+                        "se": 0.03,
+                        "p": 0.002,
+                    },
+                ]
+            },
+            {
+                "data": [
+                    {
+                        "id": "ieu-b-1",
+                        "rsid": "rs3",
+                        "ea": "G",
+                        "nea": "A",
+                        "beta": 0.3,
+                        "se": 0.04,
+                        "p": 0.003,
+                    }
+                ]
+            },
+        ]
+    )
+    client = OpenGWASClient(
+        jwt="test-token",
+        association_batch_size=2,
+        session=session,
+    )
+
+    associations = client.fetch_associations(
+        ["rs1", "rs2", "rs3", "rs2", ""],
+        "ieu-b-1",
+        use_cache=False,
+    )
+
+    assert [association.snp for association in associations] == ["rs1", "rs2", "rs3"]
+    assert [call["method"] for call in session.calls] == ["post", "post"]
+    assert session.calls[0]["params"] is None
+    assert session.calls[0]["json"]["variant"] == ["rs1", "rs2"]
+    assert session.calls[1]["json"]["variant"] == ["rs3"]
 
 
 def test_normalize_record_payload_and_clumped_rsids_accept_mapping_payloads():
@@ -210,9 +309,15 @@ def test_normalize_record_payload_and_clumped_rsids_accept_mapping_payloads():
 
 
 class FakeResponse:
-    def __init__(self, payload, status_code: int = 200):
+    def __init__(
+        self,
+        payload,
+        status_code: int = 200,
+        headers: dict[str, str] | None = None,
+    ):
         self.payload = payload
         self.status_code = status_code
+        self.headers = headers or {}
 
     def json(self):
         return self.payload
@@ -223,9 +328,15 @@ class FakeResponse:
 
 
 class FakeSession:
-    def __init__(self, payloads, status_code: int = 200):
+    def __init__(
+        self,
+        payloads,
+        status_code: int = 200,
+        headers: dict[str, str] | None = None,
+    ):
         self.payloads = list(payloads)
         self.status_code = status_code
+        self.headers = headers or {}
         self.calls = []
 
     def get(self, url, *, headers=None, timeout=None):
@@ -239,17 +350,18 @@ class FakeSession:
             }
         )
         payload = self.payloads.pop(0)
-        return FakeResponse(payload, self.status_code)
+        return FakeResponse(payload, self.status_code, self.headers)
 
-    def post(self, url, *, headers=None, params=None, timeout=None):
+    def post(self, url, *, headers=None, params=None, json=None, timeout=None):
         self.calls.append(
             {
                 "method": "post",
                 "url": url,
                 "headers": headers,
                 "params": params,
+                "json": json,
                 "timeout": timeout,
             }
         )
         payload = self.payloads.pop(0)
-        return FakeResponse(payload, self.status_code)
+        return FakeResponse(payload, self.status_code, self.headers)

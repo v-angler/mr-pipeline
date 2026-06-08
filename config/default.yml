@@ -233,6 +233,7 @@ gwas:
   timeout_seconds: 60
   retries: 3
   population: EUR
+  association_batch_size: 64
   cache_api_responses: true
   cache_dir: .cache/mr-pipeline/opengwas
   trait_search:
