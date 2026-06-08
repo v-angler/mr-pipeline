@@ -34,6 +34,7 @@ from .trait_matching import (
     generate_trait_queries,
     score_gwas_trait_candidate,
 )
+from .workflow import MRWorkflowResult, MRWorkflowTraitMatch, run_mr_analysis
 
 __all__ = [
     "GWASDataset",
@@ -43,6 +44,8 @@ __all__ = [
     "MRInstrument",
     "MRResult",
     "MRRun",
+    "MRWorkflowResult",
+    "MRWorkflowTraitMatch",
     "OpenGWASCache",
     "OpenGWASClient",
     "OpenGWASError",
@@ -56,6 +59,7 @@ __all__ = [
     "load_mr_run",
     "normalize_gwasinfo_payload",
     "opengwas_cache_dir",
+    "run_mr_analysis",
     "score_gwas_trait_candidate",
     "store_gwas_dataset_selection",
     "store_mr_harmonized_snps",
