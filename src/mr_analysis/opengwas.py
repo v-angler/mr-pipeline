@@ -11,7 +11,7 @@ from typing import Any, Protocol
 
 import requests
 
-from .models import GWASDataset
+from .models import GWASDataset, GWASSNPAssociation
 
 
 def opengwas_cache_dir(
@@ -80,6 +80,16 @@ class HTTPSession(Protocol):
         timeout: int | float | None = None,
     ) -> Any:
         """Send a GET request."""
+
+    def post(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        params: dict[str, Any] | None = None,
+        timeout: int | float | None = None,
+    ) -> Any:
+        """Send a POST request."""
 
 
 class OpenGWASError(RuntimeError):
@@ -176,17 +186,133 @@ class OpenGWASClient:
             self.cache.write_json(endpoint, params, payload)
         return normalize_gwasinfo_payload(payload)
 
+    def fetch_top_hits(
+        self,
+        dataset_id: str,
+        *,
+        p_value_threshold: float = 5e-8,
+        preclumped: bool = True,
+        clump: bool = True,
+        r2: float = 0.001,
+        kb: int = 5000,
+        population: str = "EUR",
+        use_cache: bool = True,
+    ) -> list[GWASSNPAssociation]:
+        """Fetch genome-wide significant top hits for one GWAS dataset."""
+        params = {
+            "id": [dataset_id],
+            "pval": p_value_threshold,
+            "preclumped": int(preclumped),
+            "clump": int(clump),
+            "r2": r2,
+            "kb": kb,
+            "pop": population,
+        }
+        rows = self._post_json_with_cache("tophits", params, use_cache=use_cache)
+        return [
+            gwas_snp_association_from_metadata(row, default_dataset_id=dataset_id)
+            for row in normalize_opengwas_record_payload(rows)
+        ]
+
+    def fetch_associations(
+        self,
+        variants: list[str],
+        dataset_id: str,
+        *,
+        proxies: bool = False,
+        population: str = "EUR",
+        r2: float = 0.8,
+        align_alleles: bool = True,
+        palindromes: bool = True,
+        maf_threshold: float = 0.3,
+        use_cache: bool = True,
+    ) -> list[GWASSNPAssociation]:
+        """Fetch SNP associations for one outcome GWAS dataset."""
+        if not variants:
+            return []
+        params = {
+            "variant": variants,
+            "id": [dataset_id],
+            "proxies": int(proxies),
+            "population": population,
+            "r2": r2,
+            "align_alleles": int(align_alleles),
+            "palindromes": int(palindromes),
+            "maf_threshold": maf_threshold,
+        }
+        rows = self._post_json_with_cache("associations", params, use_cache=use_cache)
+        return [
+            gwas_snp_association_from_metadata(row, default_dataset_id=dataset_id)
+            for row in normalize_opengwas_record_payload(rows)
+        ]
+
+    def clump_variants(
+        self,
+        variants: list[str],
+        p_values: list[float],
+        *,
+        p_value_threshold: float = 5e-8,
+        r2: float = 0.001,
+        kb: int = 5000,
+        population: str = "EUR",
+        use_cache: bool = True,
+    ) -> list[str]:
+        """Return rsids retained by the OpenGWAS LD clumping endpoint."""
+        if not variants:
+            return []
+        params = {
+            "rsid": variants,
+            "pval": p_values,
+            "pthresh": p_value_threshold,
+            "r2": r2,
+            "kb": kb,
+            "pop": population,
+        }
+        payload = self._post_json_with_cache("ld/clump", params, use_cache=use_cache)
+        return clumped_rsids_from_payload(payload)
+
     def _get_json(self, endpoint: str) -> Any:
         url = f"{self.base_url}/{endpoint.strip('/')}"
-        headers = {}
-        if self.jwt:
-            headers["Authorization"] = f"Bearer {self.jwt}"
-
         response = self.session.get(
             url,
-            headers=headers or None,
+            headers=self._headers(),
             timeout=self.timeout_seconds,
         )
+        return self._response_json(response)
+
+    def _post_json_with_cache(
+        self,
+        endpoint: str,
+        params: dict[str, Any],
+        *,
+        use_cache: bool,
+    ) -> Any:
+        if use_cache and self.cache is not None:
+            cached = self.cache.read_json(endpoint, params)
+            if cached is not None:
+                return cached
+
+        payload = self._post_json(endpoint, params)
+        if self.cache is not None:
+            self.cache.write_json(endpoint, params, payload)
+        return payload
+
+    def _post_json(self, endpoint: str, params: dict[str, Any]) -> Any:
+        url = f"{self.base_url}/{endpoint.strip('/')}"
+        response = self.session.post(
+            url,
+            headers=self._headers(),
+            params=params,
+            timeout=self.timeout_seconds,
+        )
+        return self._response_json(response)
+
+    def _headers(self) -> dict[str, str] | None:
+        if not self.jwt:
+            return None
+        return {"Authorization": f"Bearer {self.jwt}"}
+
+    def _response_json(self, response: Any) -> Any:
         status_code = getattr(response, "status_code", None)
         if status_code == 401:
             raise OpenGWASError(
@@ -220,6 +346,29 @@ def normalize_gwasinfo_payload(payload: Any) -> list[dict[str, Any]]:
     raise OpenGWASError("OpenGWAS `/gwasinfo` response must be a list or mapping.")
 
 
+def normalize_opengwas_record_payload(payload: Any) -> list[dict[str, Any]]:
+    """Normalize list-like OpenGWAS result payloads into metadata mappings."""
+    if isinstance(payload, list):
+        return [row for row in payload if isinstance(row, dict)]
+
+    if isinstance(payload, dict):
+        for key in ("data", "results", "hits", "associations"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                return [row for row in value if isinstance(row, dict)]
+        rows = []
+        for key, value in payload.items():
+            if isinstance(value, list):
+                rows.extend(row for row in value if isinstance(row, dict))
+            elif isinstance(value, dict):
+                row = dict(value)
+                row.setdefault("id", key)
+                rows.append(row)
+        return rows
+
+    raise OpenGWASError("OpenGWAS record response must be a list or mapping.")
+
+
 def gwas_dataset_from_metadata(row: dict[str, Any]) -> GWASDataset:
     """Convert an OpenGWAS metadata row into a project GWASDataset."""
     provider_dataset_id = _first_present(row, "id", "gwas_id", "study_id")
@@ -240,6 +389,52 @@ def gwas_dataset_from_metadata(row: dict[str, Any]) -> GWASDataset:
         ),
         metadata=dict(row),
     )
+
+
+def gwas_snp_association_from_metadata(
+    row: dict[str, Any],
+    *,
+    default_dataset_id: str | None = None,
+) -> GWASSNPAssociation:
+    """Convert one OpenGWAS association row into a GWASSNPAssociation."""
+    provider_dataset_id = _first_present(row, "id", "gwas_id", "study_id")
+    snp = _first_present(row, "rsid", "snp", "SNP", "variant")
+    effect_allele = _first_present(row, "ea", "effect_allele", "EA")
+    other_allele = _first_present(row, "nea", "other_allele", "OA", "oa")
+    beta = _first_present(row, "beta", "b")
+    standard_error = _first_present(row, "se", "standard_error")
+    p_value = _first_present(row, "p", "pval", "p_value")
+
+    required_values = [snp, effect_allele, other_allele, beta, standard_error, p_value]
+    if any(value in (None, "") for value in required_values):
+        raise OpenGWASError(f"OpenGWAS association row lacks required fields: {row}")
+
+    return GWASSNPAssociation(
+        provider_dataset_id=str(provider_dataset_id or default_dataset_id or ""),
+        snp=str(snp),
+        effect_allele=str(effect_allele).upper(),
+        other_allele=str(other_allele).upper(),
+        beta=float(beta),
+        standard_error=float(standard_error),
+        p_value=float(p_value),
+        effect_allele_frequency=_optional_float(
+            _first_present(row, "eaf", "effect_allele_frequency")
+        ),
+        chromosome=_clean_optional_string(_first_present(row, "chr", "chromosome")),
+        position=_optional_int(_first_present(row, "position", "pos")),
+        metadata=dict(row),
+    )
+
+
+def clumped_rsids_from_payload(payload: Any) -> list[str]:
+    """Extract retained rsids from an OpenGWAS `/ld/clump` response."""
+    records = normalize_opengwas_record_payload(payload)
+    rsids = []
+    for row in records:
+        rsid = _first_present(row, "rsid", "snp", "SNP", "variant")
+        if rsid and str(rsid) not in rsids:
+            rsids.append(str(rsid))
+    return rsids
 
 
 def _trait_match_score(
@@ -302,6 +497,15 @@ def _optional_int(value: Any) -> int | None:
         return None
     try:
         return int(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_float(value: Any) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        return float(value)
     except (TypeError, ValueError):
         return None
 

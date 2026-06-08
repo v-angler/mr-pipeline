@@ -6,8 +6,11 @@ from mr_analysis.opengwas import (
     OpenGWASCache,
     OpenGWASClient,
     OpenGWASError,
+    clumped_rsids_from_payload,
     gwas_dataset_from_metadata,
+    gwas_snp_association_from_metadata,
     normalize_gwasinfo_payload,
+    normalize_opengwas_record_payload,
 )
 
 
@@ -122,6 +125,90 @@ def test_open_gwas_client_reports_missing_jwt_for_unauthorized_response():
         client.gwasinfo(use_cache=False)
 
 
+def test_gwas_snp_association_from_metadata_maps_opengwas_fields():
+    association = gwas_snp_association_from_metadata(
+        {
+            "id": "ieu-a-2",
+            "rsid": "rs1",
+            "ea": "a",
+            "nea": "g",
+            "beta": "0.1",
+            "se": "0.02",
+            "p": "1e-8",
+            "eaf": "0.45",
+            "chr": "1",
+            "position": "12345",
+        }
+    )
+
+    assert association.provider_dataset_id == "ieu-a-2"
+    assert association.snp == "rs1"
+    assert association.effect_allele == "A"
+    assert association.other_allele == "G"
+    assert association.beta == 0.1
+    assert association.standard_error == 0.02
+    assert association.p_value == 1e-8
+    assert association.effect_allele_frequency == 0.45
+    assert association.chromosome == "1"
+    assert association.position == 12345
+
+
+def test_open_gwas_client_fetches_top_hits_associations_and_clumping():
+    session = FakeSession(
+        [
+            [
+                {
+                    "id": "ieu-a-2",
+                    "rsid": "rs1",
+                    "ea": "A",
+                    "nea": "G",
+                    "beta": 0.1,
+                    "se": 0.02,
+                    "p": 1e-8,
+                }
+            ],
+            {
+                "data": [
+                    {
+                        "id": "ieu-b-1",
+                        "rsid": "rs1",
+                        "ea": "G",
+                        "nea": "A",
+                        "beta": -0.2,
+                        "se": 0.05,
+                        "pval": 0.001,
+                    }
+                ]
+            },
+            [{"rsid": "rs1"}],
+        ]
+    )
+    client = OpenGWASClient(jwt="test-token", session=session)
+
+    top_hits = client.fetch_top_hits("ieu-a-2", use_cache=False)
+    associations = client.fetch_associations(["rs1"], "ieu-b-1", use_cache=False)
+    clumped = client.clump_variants(["rs1", "rs2"], [1e-8, 1e-6], use_cache=False)
+
+    assert top_hits[0].snp == "rs1"
+    assert associations[0].provider_dataset_id == "ieu-b-1"
+    assert associations[0].beta == -0.2
+    assert clumped == ["rs1"]
+    assert [call["method"] for call in session.calls] == ["post", "post", "post"]
+    assert session.calls[0]["url"] == "https://api.opengwas.io/api/tophits"
+    assert session.calls[1]["url"] == "https://api.opengwas.io/api/associations"
+    assert session.calls[2]["url"] == "https://api.opengwas.io/api/ld/clump"
+
+
+def test_normalize_record_payload_and_clumped_rsids_accept_mapping_payloads():
+    payload = {"data": [{"rsid": "rs1"}, {"rsid": "rs2"}]}
+
+    assert normalize_opengwas_record_payload(payload) == [
+        {"rsid": "rs1"},
+        {"rsid": "rs2"},
+    ]
+    assert clumped_rsids_from_payload(payload) == ["rs1", "rs2"]
+
+
 class FakeResponse:
     def __init__(self, payload, status_code: int = 200):
         self.payload = payload
@@ -144,8 +231,23 @@ class FakeSession:
     def get(self, url, *, headers=None, timeout=None):
         self.calls.append(
             {
+                "method": "get",
                 "url": url,
                 "headers": headers,
+                "params": None,
+                "timeout": timeout,
+            }
+        )
+        payload = self.payloads.pop(0)
+        return FakeResponse(payload, self.status_code)
+
+    def post(self, url, *, headers=None, params=None, timeout=None):
+        self.calls.append(
+            {
+                "method": "post",
+                "url": url,
+                "headers": headers,
+                "params": params,
                 "timeout": timeout,
             }
         )

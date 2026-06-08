@@ -58,6 +58,23 @@ class MRGWASDatasetSelection:
 
 
 @dataclass
+class GWASSNPAssociation:
+    """One SNP-trait summary association returned by a GWAS provider."""
+
+    provider_dataset_id: str
+    snp: str
+    effect_allele: str
+    other_allele: str
+    beta: float
+    standard_error: float
+    p_value: float
+    effect_allele_frequency: float | None = None
+    chromosome: str | None = None
+    position: int | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class MRInstrument:
     """One exposure-side genetic instrument used by an MR run."""
 

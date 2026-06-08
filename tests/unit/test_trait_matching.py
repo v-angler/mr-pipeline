@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from ai.models import AIResponse
 from mr_analysis.models import GWASDataset
 from mr_analysis.trait_matching import (
     TraitMatchTarget,
     find_gwas_trait_candidates,
     generate_trait_queries,
     score_gwas_trait_candidate,
+    select_gwas_trait_candidate,
 )
 
 
@@ -104,6 +106,70 @@ def test_score_gwas_trait_candidate_uses_population_and_sample_size():
     assert "sample size available" in candidate.reasons
 
 
+def test_select_gwas_trait_candidate_uses_ai_selection_when_available():
+    target = TraitMatchTarget(
+        role="outcome",
+        entity_text="uric acid dysregulation",
+        normalized_name="serum urate",
+    )
+    candidates = [
+        score_gwas_trait_candidate(
+            target,
+            _dataset("ieu-a-1", "Urate", 1000),
+            query="urate",
+            population="EUR",
+        ),
+        score_gwas_trait_candidate(
+            target,
+            _dataset("ieu-a-2", "Serum urate", 2000),
+            query="serum urate",
+            population="EUR",
+        ),
+    ]
+    ai_client = FakeAIClient(
+        {
+            "match_status": "selected",
+            "selected_gwas_id": "ieu-a-2",
+            "confidence": 0.91,
+            "reasoning_summary": "Best phenotype wording.",
+            "rejected_candidate_ids": ["ieu-a-1"],
+        }
+    )
+
+    selection = select_gwas_trait_candidate(
+        target,
+        candidates,
+        config=_ai_config(),
+        ai_client=ai_client,
+    )
+
+    assert selection.selection_method == "ai"
+    assert selection.match_status == "selected"
+    assert selection.candidate is not None
+    assert selection.candidate.dataset.provider_dataset_id == "ieu-a-2"
+    assert selection.confidence == 0.91
+    assert selection.rejected_candidate_ids == ["ieu-a-1"]
+    assert ai_client.requests[0].task_type == "gwas_trait_matching"
+
+
+def test_select_gwas_trait_candidate_falls_back_to_top_score_without_ai():
+    target = TraitMatchTarget(role="outcome", entity_text="serum urate")
+    candidates = [
+        score_gwas_trait_candidate(
+            target,
+            _dataset("ieu-a-1", "Serum urate", 1000),
+            query="serum urate",
+            population="EUR",
+        )
+    ]
+
+    selection = select_gwas_trait_candidate(target, candidates)
+
+    assert selection.selection_method == "score"
+    assert selection.match_status == "selected"
+    assert selection.candidate is candidates[0]
+
+
 class FakeTraitSearchClient:
     def __init__(self, results_by_query):
         self.results_by_query = results_by_query
@@ -121,6 +187,22 @@ class FakeTraitSearchClient:
         return self.results_by_query.get(query, [])[:max_results]
 
 
+class FakeAIClient:
+    def __init__(self, parsed_json):
+        self.parsed_json = parsed_json
+        self.requests = []
+
+    def generate(self, request):
+        self.requests.append(request)
+        return AIResponse(
+            task_type=request.task_type,
+            content="",
+            parsed_json=self.parsed_json,
+            provider="fake",
+            model="fake",
+        )
+
+
 def _dataset(
     provider_dataset_id: str,
     trait_name: str,
@@ -134,3 +216,19 @@ def _dataset(
         population=population,
         sample_size=sample_size,
     )
+
+
+def _ai_config():
+    return {
+        "ai": {
+            "tasks": {
+                "gwas_trait_matching": {
+                    "prompt": {
+                        "version": "gwas_trait_matching_v1",
+                        "system": "Task instructions.",
+                        "user_template": "PAYLOAD_JSON:\n{payload_json}",
+                    }
+                }
+            }
+        }
+    }

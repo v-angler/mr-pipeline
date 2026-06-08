@@ -26,11 +26,11 @@ package "Local Storage" {
 }
 
 package "src/mr_analysis" as MRAnalysis {
-  component "workflow.py\nrun_mr_analysis()\norchestrates one relation" as Workflow <<planned>>
-  component "trait_matching.py\ngenerate/refine queries\nselect GWAS datasets" as TraitMatching <<planned>>
-  component "opengwas.py\nOpenGWAS client\nand response cache" as OpenGWASClient <<partial>>
-  component "preparation.py\nselect instruments,\nclump, fetch outcome,\nharmonize SNPs" as Preparation <<planned>>
-  component "methods.py\nrun MR methods\nand sensitivity checks" as Methods <<planned>>
+  component "workflow.py\nrun_mr_analysis()\norchestrates one relation" as Workflow <<implemented>>
+  component "trait_matching.py\ngenerate queries\nselect GWAS datasets" as TraitMatching <<implemented>>
+  component "opengwas.py\nOpenGWAS client\nand response cache" as OpenGWASClient <<implemented>>
+  component "preparation.py\nselect instruments,\nclump, fetch outcome,\nharmonize SNPs" as Preparation <<implemented>>
+  component "methods.py\nrun MR methods\nand diagnostics" as Methods <<implemented>>
   component "database.py\ninitialize_mr_schema()\nstore run metadata\nand MR outputs" as Database <<implemented>>
   component "models.py\nGWASDataset, MRRun,\nMRInstrument, MRResult" as Models <<implemented>>
 }
@@ -52,7 +52,7 @@ Workflow --> Methods : runs estimates
 Workflow --> Database : persists run status
 Workflow --> Models : returns result summary
 
-TraitMatching --> RuntimeContext : query generation,\nretry decision,\ntrait selection
+TraitMatching --> RuntimeContext : optional AI\ntrait selection
 TraitMatching --> OpenGWASClient : searches candidates
 TraitMatching --> Database : stores selected datasets
 TraitMatching --> Models : creates selections

@@ -73,7 +73,7 @@ endif
 :Fetch exposure instruments\nfrom selected GWAS dataset\nusing OpenGWAS cache;
 
 if (Clumping required?) then (yes)
-  :Run LD clumping\nwith Genal / PLINK;
+  :Run LD clumping\nwith configured provider\nand cache;
 else (no)
   :Use available independent\ninstrument set;
 endif

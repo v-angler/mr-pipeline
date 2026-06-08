@@ -244,12 +244,19 @@ mr:
     - ivw
     - mr_egger
     - weighted_median
+  instrument_p_value_threshold: 5e-8
   p_value_threshold: 0.05
   min_instruments: 3
   clump:
     enabled: true
     r2: 0.001
-    kb: 10000
+    kb: 5000
+  outcome_associations:
+    proxies: false
+    proxy_r2: 0.8
+    align_alleles: true
+    palindromes: true
+    maf_threshold: 0.3
   harmonization:
     action: 2
     remove_palindromic: true
