@@ -17,11 +17,11 @@
   <div class="metric"><span>Sections</span><strong>{{ stats.literature_sections }}</strong></div>
   <div class="metric"><span>Extraction Runs</span><strong>{{ stats.extraction_runs }}</strong></div>
   <div class="metric"><span>Normalization Runs</span><strong>{{ stats.normalization_runs }}</strong></div>
+  <div class="metric"><span>MR Runs</span><strong>{{ stats.mr_runs }}</strong></div>
   <div class="metric"><span>Relations</span><strong>{{ stats.relations }}</strong></div>
-  <div class="metric"><span>Reviews</span><strong>{{ stats.reviews }}</strong></div>
 </section>
 
-<section class="two-column">
+<section>
   <div>
     <div class="section-title">
       <h2>Recent Extraction Runs</h2>
@@ -54,11 +54,13 @@
       <p class="empty">No extraction runs.</p>
     {% endif %}
   </div>
+</section>
 
+<section class="two-column">
   <div>
     <div class="section-title">
       <h2>Recent Normalization Runs</h2>
-      <a href="/normalization">Review</a>
+      <a href="/normalization">Normalize</a>
     </div>
     {% if recent_normalization_runs %}
       <table>
@@ -68,7 +70,6 @@
             <th>Method</th>
             <th>Status</th>
             <th>Results</th>
-            <th>Reviewed</th>
           </tr>
         </thead>
         <tbody>
@@ -78,7 +79,6 @@
               <td>{{ run.method_type }}</td>
               <td><span class="status-pill compact">{{ run.status }}</span></td>
               <td>{{ run.result_count }}</td>
-              <td>{{ run.review_count }}</td>
             </tr>
           {% endfor %}
         </tbody>
@@ -87,6 +87,38 @@
       <p class="empty">No normalization runs.</p>
     {% endif %}
   </div>
+
+  <div>
+    <div class="section-title">
+      <h2>Recent MR Runs</h2>
+      <a href="/mr-analysis">Run MR</a>
+    </div>
+    {% if recent_mr_runs %}
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Status</th>
+            <th>Instruments</th>
+            <th>Retained SNPs</th>
+            <th>Results</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for run in recent_mr_runs %}
+            <tr>
+              <td>{{ run.id }}</td>
+              <td><span class="status-pill compact">{{ run.status }}</span></td>
+              <td>{{ run.instrument_count }}</td>
+              <td>{{ run.harmonized_snp_count }}</td>
+              <td>{{ run.result_count }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No MR runs.</p>
+    {% endif %}
+  </div>
 </section>
 {% endblock %}
-

@@ -5,54 +5,31 @@
 <section class="page-heading">
   <div>
     <h1>Normalization</h1>
-    <p>Entity linking runs and human review</p>
+    <p>Entity linking runs</p>
   </div>
 </section>
 
-<section class="two-column">
-  <div>
-    <div class="section-title"><h2>Run Normalization</h2></div>
-    <form class="tool-form" method="post" action="/normalization/run">
-      <label>
-        Extraction run
-        <select name="extraction_run_id" required>
-          {% for run in extraction_runs %}
-            <option value="{{ run.id }}">#{{ run.id }} · {{ run.method_type }} · {{ run.status }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label>
-        Method
-        <select name="method_type">
-          <option value="noop">noop</option>
-          <option value="gilda">gilda</option>
-        </select>
-      </label>
-      <button type="submit" {% if not extraction_runs %}disabled{% endif %}>Run normalization</button>
-    </form>
-  </div>
-
-  <div>
-    <div class="section-title"><h2>Review Queue</h2></div>
-    <form class="filter-bar" method="get" action="/normalization">
-      <select name="normalization_run_id">
-        {% for run in normalization_runs %}
-          <option value="{{ run.id }}" {% if selected_normalization_run_id == run.id %}selected{% endif %}>
-            #{{ run.id }} · {{ run.method_type }} · {{ run.status }}
-          </option>
+<section>
+  <div class="section-title"><h2>Run Normalization</h2></div>
+  <form class="tool-form" method="post" action="/normalization/run">
+    <label>
+      Extraction run
+      <select name="extraction_run_id" required>
+        {% for run in extraction_runs %}
+          <option value="{{ run.id }}">#{{ run.id }} · {{ run.method_type }} · {{ run.status }}</option>
         {% endfor %}
       </select>
-      <button type="submit">Load</button>
-    </form>
-    <div class="metrics-grid compact-grid">
-      <div class="metric"><span>Total</span><strong>{{ review_counts.total }}</strong></div>
-      <div class="metric"><span>Reviewed</span><strong>{{ review_counts.reviewed }}</strong></div>
-      <div class="metric"><span>Open</span><strong>{{ review_counts.unreviewed }}</strong></div>
-    </div>
-  </div>
+    </label>
+    <label>
+      Method
+      <select name="method_type">
+        <option value="noop">noop</option>
+        <option value="gilda">gilda</option>
+      </select>
+    </label>
+    <button type="submit" {% if not extraction_runs %}disabled{% endif %}>Run normalization</button>
+  </form>
 </section>
-
-{% include "partials/normalization_card.html" %}
 
 <section>
   <div class="section-title"><h2>Normalization Runs</h2><a href="/runs">All runs</a></div>
@@ -65,18 +42,16 @@
           <th>Method</th>
           <th>Status</th>
           <th>Results</th>
-          <th>Reviewed</th>
         </tr>
       </thead>
       <tbody>
         {% for run in normalization_runs %}
           <tr>
-            <td><a href="/normalization?normalization_run_id={{ run.id }}">{{ run.id }}</a></td>
+            <td>{{ run.id }}</td>
             <td>{{ run.extraction_run_id or "" }}</td>
             <td>{{ run.method_type }}</td>
             <td>{{ run.status }}</td>
             <td>{{ run.result_count }}</td>
-            <td>{{ run.review_count }}</td>
           </tr>
         {% endfor %}
       </tbody>
@@ -86,4 +61,3 @@
   {% endif %}
 </section>
 {% endblock %}
-

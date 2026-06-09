@@ -6,7 +6,6 @@ import copy
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -18,11 +17,11 @@ from exposure_outcome import (
 )
 from exposure_outcome.database import initialize_extraction_schema
 from lit_mining.retrieval import retrieve_literature
+from mr_analysis import OpenGWASClient, TraitMatchTarget, run_mr_analysis
 from pipeline_config import load_config
 from storage.database import connect_database
 from storage.literature import initialize_literature_schema
 
-REVIEW_STATUSES = ("correct", "broad", "wrong", "unsure")
 DEFAULT_DATASETTE_URL = "http://127.0.0.1:8001"
 
 
@@ -54,12 +53,13 @@ def dashboard_data(project_root: Path) -> dict[str, Any]:
         "literature_sections": 0,
         "extraction_runs": 0,
         "normalization_runs": 0,
+        "mr_runs": 0,
         "relations": 0,
         "normalizations": 0,
-        "reviews": 0,
     }
     recent_extraction_runs: list[dict[str, Any]] = []
     recent_normalization_runs: list[dict[str, Any]] = []
+    recent_mr_runs: list[dict[str, Any]] = []
 
     connection = _connect_existing(project_root)
     if connection is not None:
@@ -69,13 +69,14 @@ def dashboard_data(project_root: Path) -> dict[str, Any]:
                 ("literature_sections", "literature_sections"),
                 ("extraction_runs", "extraction_runs"),
                 ("normalization_runs", "normalization_runs"),
+                ("mr_runs", "mr_runs"),
                 ("exposure_outcome_relations", "relations"),
                 ("entity_normalizations", "normalizations"),
-                ("entity_normalization_reviews", "reviews"),
             ]:
                 stats[key] = _table_count(connection, table_name)
             recent_extraction_runs = list_extraction_runs(project_root, limit=5)
             recent_normalization_runs = list_normalization_runs(project_root, limit=5)
+            recent_mr_runs = list_mr_runs(project_root, limit=5)
         finally:
             connection.close()
 
@@ -84,6 +85,7 @@ def dashboard_data(project_root: Path) -> dict[str, Any]:
         "stats": stats,
         "recent_extraction_runs": recent_extraction_runs,
         "recent_normalization_runs": recent_normalization_runs,
+        "recent_mr_runs": recent_mr_runs,
     }
 
 
@@ -316,6 +318,57 @@ def run_entity_normalization(
     }
 
 
+def run_mr_analysis_from_form(
+    project_root: Path,
+    *,
+    exposure_text: str,
+    outcome_text: str,
+    exposure_normalized_name: str = "",
+    outcome_normalized_name: str = "",
+    evidence_text: str = "",
+    population: str = "",
+    max_candidates: int | None = None,
+    max_results_per_query: int | None = None,
+    use_cache: bool = True,
+    run_methods: bool = False,
+) -> dict[str, Any]:
+    """Run transient MR analysis from WebUI form values."""
+    config = copy.deepcopy(load_runtime_config(project_root))
+    gwas_config = config.get("gwas", {})
+    trait_search_config = gwas_config.get("trait_search", {})
+    resolved_population = population.strip() or gwas_config.get("population")
+    resolved_max_candidates = max_candidates or int(
+        trait_search_config.get("max_candidates_per_query", 20)
+    )
+
+    exposure = TraitMatchTarget(
+        role="exposure",
+        entity_text=exposure_text.strip(),
+        normalized_name=exposure_normalized_name.strip() or None,
+        evidence_text=evidence_text.strip() or None,
+    )
+    outcome = TraitMatchTarget(
+        role="outcome",
+        entity_text=outcome_text.strip(),
+        normalized_name=outcome_normalized_name.strip() or None,
+        evidence_text=evidence_text.strip() or None,
+    )
+    client = OpenGWASClient.from_config(config, project_root)
+    result = run_mr_analysis(
+        exposure=exposure,
+        outcome=outcome,
+        search_client=client,
+        analysis_client=client if run_methods else None,
+        config=config,
+        max_candidates=resolved_max_candidates,
+        max_results_per_query=max_results_per_query,
+        population=resolved_population,
+        use_cache=use_cache,
+        run_methods=run_methods,
+    )
+    return _mr_workflow_summary(result, client.last_allowance_headers)
+
+
 def list_extraction_runs(
     project_root: Path, *, limit: int = 50
 ) -> list[dict[str, Any]]:
@@ -367,19 +420,9 @@ def list_normalization_runs(
     try:
         if not _table_exists(connection, "normalization_runs"):
             return []
-        review_join = ""
-        review_count = "0 AS review_count"
-        if _table_exists(connection, "entity_normalization_reviews"):
-            review_join = """
-            LEFT JOIN entity_normalization_reviews
-                ON entity_normalization_reviews.entity_normalization_id = entity_normalizations.id
-            """
-            review_count = (
-                "COUNT(DISTINCT entity_normalization_reviews.id) AS review_count"
-            )
         rows = _safe_fetchall(
             connection,
-            f"""
+            """
             SELECT
                 normalization_runs.id,
                 normalization_runs.extraction_run_id,
@@ -390,14 +433,47 @@ def list_normalization_runs(
                 normalization_runs.started_at,
                 normalization_runs.finished_at,
                 normalization_runs.entity_count,
-                COUNT(DISTINCT entity_normalizations.id) AS result_count,
-                {review_count}
+                COUNT(DISTINCT entity_normalizations.id) AS result_count
             FROM normalization_runs
             LEFT JOIN entity_normalizations
                 ON entity_normalizations.normalization_run_id = normalization_runs.id
-            {review_join}
             GROUP BY normalization_runs.id
             ORDER BY normalization_runs.id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+        return [_row_dict(row) for row in rows]
+    finally:
+        connection.close()
+
+
+def list_mr_runs(project_root: Path, *, limit: int = 50) -> list[dict[str, Any]]:
+    """List recent MR analysis runs."""
+    connection = _connect_existing(project_root)
+    if connection is None:
+        return []
+    try:
+        if not _table_exists(connection, "mr_runs"):
+            return []
+        rows = _safe_fetchall(
+            connection,
+            """
+            SELECT
+                mr_runs.id,
+                mr_runs.relation_id,
+                mr_runs.status,
+                mr_runs.failure_reason,
+                mr_runs.started_at,
+                mr_runs.finished_at,
+                mr_runs.instrument_count,
+                mr_runs.harmonized_snp_count,
+                COUNT(DISTINCT mr_results.id) AS result_count
+            FROM mr_runs
+            LEFT JOIN mr_results
+                ON mr_results.mr_run_id = mr_runs.id
+            GROUP BY mr_runs.id
+            ORDER BY mr_runs.id DESC
             LIMIT ?
             """,
             (limit,),
@@ -415,212 +491,10 @@ def normalization_page_data(
     """Collect normalization page data and one pending review item."""
     extraction_runs = list_extraction_runs(project_root, limit=100)
     normalization_runs = list_normalization_runs(project_root, limit=100)
-    selected_run_id = normalization_run_id
-    if selected_run_id is None and normalization_runs:
-        selected_run_id = int(normalization_runs[0]["id"])
-
-    review_counts = normalization_review_counts(project_root, selected_run_id)
-    review_item = next_normalization_review_item(project_root, selected_run_id)
     return {
         "extraction_runs": extraction_runs,
         "normalization_runs": normalization_runs,
-        "selected_normalization_run_id": selected_run_id,
-        "review_counts": review_counts,
-        "review_item": review_item,
-        "review_statuses": REVIEW_STATUSES,
     }
-
-
-def normalization_review_counts(
-    project_root: Path,
-    normalization_run_id: int | None,
-) -> dict[str, Any]:
-    """Count reviewed and unreviewed normalization rows."""
-    empty = {
-        "total": 0,
-        "reviewed": 0,
-        "unreviewed": 0,
-        "by_status": {status: 0 for status in REVIEW_STATUSES},
-    }
-    if normalization_run_id is None:
-        return empty
-
-    connection = _connect_existing(project_root)
-    if connection is None:
-        return empty
-    try:
-        if not _table_exists(connection, "entity_normalizations"):
-            return empty
-        initialize_review_schema(connection)
-        total = _safe_fetchone(
-            connection,
-            "SELECT COUNT(*) AS count FROM entity_normalizations WHERE normalization_run_id = ?",
-            (normalization_run_id,),
-        )
-        reviewed = _safe_fetchone(
-            connection,
-            """
-            SELECT COUNT(*) AS count
-            FROM entity_normalizations
-            JOIN entity_normalization_reviews
-                ON entity_normalization_reviews.entity_normalization_id = entity_normalizations.id
-            WHERE entity_normalizations.normalization_run_id = ?
-            """,
-            (normalization_run_id,),
-        )
-        status_rows = _safe_fetchall(
-            connection,
-            """
-            SELECT entity_normalization_reviews.review_status, COUNT(*) AS count
-            FROM entity_normalization_reviews
-            JOIN entity_normalizations
-                ON entity_normalizations.id = entity_normalization_reviews.entity_normalization_id
-            WHERE entity_normalizations.normalization_run_id = ?
-            GROUP BY entity_normalization_reviews.review_status
-            """,
-            (normalization_run_id,),
-        )
-        data = dict(empty)
-        data["by_status"] = dict(empty["by_status"])
-        data["total"] = int(total["count"]) if total else 0
-        data["reviewed"] = int(reviewed["count"]) if reviewed else 0
-        data["unreviewed"] = data["total"] - data["reviewed"]
-        for row in status_rows:
-            data["by_status"][row["review_status"]] = int(row["count"])
-        return data
-    finally:
-        connection.close()
-
-
-def next_normalization_review_item(
-    project_root: Path,
-    normalization_run_id: int | None,
-) -> dict[str, Any] | None:
-    """Return the next unreviewed entity normalization in a run."""
-    if normalization_run_id is None:
-        return None
-
-    connection = _connect_existing(project_root)
-    if connection is None:
-        return None
-    try:
-        if not _table_exists(connection, "entity_normalizations"):
-            return None
-        initialize_review_schema(connection)
-        row = _safe_fetchone(
-            connection,
-            """
-            SELECT
-                entity_normalizations.id AS normalization_id,
-                entity_normalizations.normalization_run_id,
-                entity_normalizations.matched_text,
-                entity_normalizations.normalized_name,
-                entity_normalizations.ontology_source,
-                entity_normalizations.ontology_id,
-                entity_normalizations.score,
-                entity_normalizations.match_status,
-                extracted_entities.id AS entity_id,
-                extracted_entities.entity_text,
-                extracted_entities.start_offset,
-                extracted_entities.end_offset,
-                extracted_entities.confidence AS entity_confidence,
-                literature_records.title,
-                literature_sections.section_title,
-                literature_sections.section_type,
-                literature_sections.section_text,
-                MIN(relation_evidence.evidence_text) AS evidence_text
-            FROM entity_normalizations
-            JOIN extracted_entities
-                ON extracted_entities.id = entity_normalizations.entity_id
-            JOIN literature_sections
-                ON literature_sections.id = extracted_entities.section_id
-            JOIN literature_records
-                ON literature_records.id = literature_sections.literature_id
-            LEFT JOIN exposure_outcome_relations
-                ON exposure_outcome_relations.extraction_run_id = extracted_entities.extraction_run_id
-               AND extracted_entities.id IN (
-                    exposure_outcome_relations.exposure_entity_id,
-                    exposure_outcome_relations.outcome_entity_id
-               )
-            LEFT JOIN relation_evidence
-                ON relation_evidence.relation_id = exposure_outcome_relations.id
-            LEFT JOIN entity_normalization_reviews
-                ON entity_normalization_reviews.entity_normalization_id = entity_normalizations.id
-            WHERE entity_normalizations.normalization_run_id = ?
-              AND entity_normalization_reviews.id IS NULL
-            GROUP BY entity_normalizations.id
-            ORDER BY
-                CASE entity_normalizations.match_status
-                    WHEN 'needs_review' THEN 0
-                    WHEN 'variant_match' THEN 1
-                    WHEN 'accepted' THEN 2
-                    ELSE 3
-                END,
-                entity_normalizations.id
-            LIMIT 1
-            """,
-            (normalization_run_id,),
-        )
-        if row is None:
-            return None
-        data = _row_dict(row)
-        data["context"] = _context_snippet(
-            data["section_text"],
-            int(data["start_offset"]),
-            int(data["end_offset"]),
-        )
-        return data
-    finally:
-        connection.close()
-
-
-def save_normalization_review(
-    project_root: Path,
-    *,
-    entity_normalization_id: int,
-    review_status: str,
-    review_note: str = "",
-    reviewer: str = "",
-) -> None:
-    """Create or update a human review for one normalization result."""
-    if review_status not in REVIEW_STATUSES:
-        raise ValueError(f"Unsupported review status: {review_status}")
-
-    now = datetime.now(timezone.utc).isoformat()
-    with _write_connection(project_root) as connection:
-        initialize_review_schema(connection)
-        cursor = connection.execute(
-            """
-            UPDATE entity_normalization_reviews
-            SET review_status = ?, review_note = ?, reviewer = ?, updated_at = ?
-            WHERE entity_normalization_id = ?
-            """,
-            (
-                review_status,
-                review_note.strip() or None,
-                reviewer.strip() or None,
-                now,
-                entity_normalization_id,
-            ),
-        )
-        if cursor.rowcount == 0:
-            connection.execute(
-                """
-                INSERT INTO entity_normalization_reviews (
-                    entity_normalization_id, review_status, review_note,
-                    reviewer, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    entity_normalization_id,
-                    review_status,
-                    review_note.strip() or None,
-                    reviewer.strip() or None,
-                    now,
-                    now,
-                ),
-            )
-        connection.commit()
 
 
 def list_relations(
@@ -712,30 +586,6 @@ def database_page_data(project_root: Path) -> dict[str, Any]:
     }
 
 
-def initialize_review_schema(connection: sqlite3.Connection) -> None:
-    """Create human review storage for entity normalization results."""
-    connection.executescript("""
-        CREATE TABLE IF NOT EXISTS entity_normalization_reviews (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            entity_normalization_id INTEGER NOT NULL UNIQUE,
-            review_status TEXT NOT NULL,
-            review_note TEXT,
-            reviewer TEXT,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            FOREIGN KEY (entity_normalization_id)
-                REFERENCES entity_normalizations(id) ON DELETE CASCADE
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_entity_normalization_reviews_status
-        ON entity_normalization_reviews(review_status);
-
-        CREATE INDEX IF NOT EXISTS idx_entity_normalization_reviews_normalization_id
-        ON entity_normalization_reviews(entity_normalization_id);
-        """)
-    connection.commit()
-
-
 @contextmanager
 def _write_connection(project_root: Path):
     config = load_runtime_config(project_root)
@@ -819,18 +669,6 @@ def _section_preview(section: dict[str, Any], max_length: int = 900) -> dict[str
     return {**section, "section_preview": preview}
 
 
-def _context_snippet(
-    text: str, start: int, end: int, radius: int = 260
-) -> dict[str, str]:
-    before_start = max(0, start - radius)
-    after_end = min(len(text), end + radius)
-    return {
-        "before": text[before_start:start],
-        "mention": text[start:end],
-        "after": text[end:after_end],
-    }
-
-
 def _extraction_config(
     *,
     min_confidence: float,
@@ -901,6 +739,89 @@ def _extraction_result_summary(result) -> dict[str, Any]:
             for relation in result.relations[:50]
         ],
     }
+
+
+def _mr_workflow_summary(result, allowance_headers: dict[str, str]) -> dict[str, Any]:
+    retained = [
+        snp for snp in result.harmonized_snps if snp.harmonization_status == "retained"
+    ]
+    removed = [
+        snp for snp in result.harmonized_snps if snp.harmonization_status != "retained"
+    ]
+    return {
+        "status": result.status,
+        "failure_reason": result.failure_reason,
+        "failure_message": result.failure_message,
+        "mr_run_id": result.mr_run_id,
+        "allowance_headers": dict(allowance_headers),
+        "exposure": _trait_match_summary(result.exposure),
+        "outcome": _trait_match_summary(result.outcome),
+        "exposure_instrument_count": len(result.exposure_instruments),
+        "outcome_association_count": len(result.outcome_associations),
+        "harmonized_retained_count": len(retained),
+        "harmonized_removed_count": len(removed),
+        "removed_reasons": _removed_reason_counts(removed),
+        "mr_results": [
+            {
+                "method_name": mr_result.method_name,
+                "estimate": mr_result.estimate,
+                "standard_error": mr_result.standard_error,
+                "p_value": mr_result.p_value,
+                "snp_count": mr_result.snp_count,
+                "diagnostics": mr_result.diagnostics,
+            }
+            for mr_result in result.mr_results
+        ],
+    }
+
+
+def _trait_match_summary(match) -> dict[str, Any]:
+    selected = match.selected_candidate
+    return {
+        "target": {
+            "role": match.target.role,
+            "entity_text": match.target.entity_text,
+            "normalized_name": match.target.normalized_name,
+            "evidence_text": match.target.evidence_text,
+        },
+        "queries": match.queries,
+        "selected": _trait_candidate_summary(selected) if selected else None,
+        "selection": (
+            {
+                "match_status": match.selection.match_status,
+                "confidence": match.selection.confidence,
+                "selection_method": match.selection.selection_method,
+                "reasoning_summary": match.selection.reasoning_summary,
+            }
+            if match.selection
+            else None
+        ),
+        "candidates": [
+            _trait_candidate_summary(candidate) for candidate in match.candidates[:10]
+        ],
+    }
+
+
+def _trait_candidate_summary(candidate) -> dict[str, Any]:
+    dataset = candidate.dataset
+    return {
+        "provider_dataset_id": dataset.provider_dataset_id,
+        "trait_name": dataset.trait_name,
+        "population": dataset.population,
+        "sample_size": dataset.sample_size,
+        "score": candidate.score,
+        "match_status": candidate.match_status,
+        "query": candidate.query,
+        "reasons": candidate.reasons,
+    }
+
+
+def _removed_reason_counts(removed_snps: list[Any]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for snp in removed_snps:
+        reason = snp.remove_reason or "unknown"
+        counts[reason] = counts.get(reason, 0) + 1
+    return counts
 
 
 def _read_optional_yaml(path: Path) -> dict[str, Any]:

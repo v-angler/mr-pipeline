@@ -5,7 +5,7 @@
 <section class="page-heading">
   <div>
     <h1>Runs</h1>
-    <p>Extraction and normalization history</p>
+    <p>Extraction, normalization, and MR analysis history</p>
   </div>
 </section>
 
@@ -55,7 +55,6 @@
           <th>Normalizer</th>
           <th>Status</th>
           <th>Results</th>
-          <th>Reviewed</th>
           <th>Started</th>
         </tr>
       </thead>
@@ -68,7 +67,6 @@
             <td>{{ run.normalizer_name }}</td>
             <td>{{ run.status }}</td>
             <td>{{ run.result_count }}</td>
-            <td>{{ run.review_count }}</td>
             <td>{{ run.started_at }}</td>
           </tr>
         {% endfor %}
@@ -78,5 +76,40 @@
     <p class="empty">No normalization runs.</p>
   {% endif %}
 </section>
-{% endblock %}
 
+<section>
+  <div class="section-title"><h2>MR Runs</h2><a href="/mr-analysis">Run MR analysis</a></div>
+  {% if mr_runs %}
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Relation</th>
+          <th>Status</th>
+          <th>Failure</th>
+          <th>Instruments</th>
+          <th>Retained SNPs</th>
+          <th>Results</th>
+          <th>Started</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for run in mr_runs %}
+          <tr>
+            <td>{{ run.id }}</td>
+            <td>{{ run.relation_id }}</td>
+            <td>{{ run.status }}</td>
+            <td>{{ run.failure_reason or "" }}</td>
+            <td>{{ run.instrument_count }}</td>
+            <td>{{ run.harmonized_snp_count }}</td>
+            <td>{{ run.result_count }}</td>
+            <td>{{ run.started_at }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">No MR runs.</p>
+  {% endif %}
+</section>
+{% endblock %}

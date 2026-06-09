@@ -15,7 +15,7 @@ skinparam component {
 package "User Interfaces" {
   component "Notebooks\nworkflow execution\nand tests" as Notebooks
   component "Local WebUI\nFastAPI / Jinja2 / HTMX" as WebUI
-  component "Review and Results\nranking, evaluation,\nand summaries" as WebResults
+  component "AI Review and Results\nranking, evaluation,\nand summaries" as WebResults
   component "Datasette\nSQLite browser" as Datasette
 }
 
@@ -28,7 +28,8 @@ package "Literature Mining and Hypothesis Generation" {
   component "Configuration\nYAML defaults and local overrides" as Config
   component "Literature Retrieval\nquery, fetch, parse,\nand section storage" as LiteratureRetrieval
   component "Exposure-Outcome Extraction\ncandidate relation extraction\nand evidence tracking" as Extraction
-  component "Entity Normalization\nnormalizer adapters\nand human review" as Normalization
+  component "Entity Normalization\nnormalizer adapters\nand grounding results" as Normalization
+  component "AI Review\nnormalization, relations,\ntraits, and MR results" as AIReview
 }
 
 package "MR Analysis" {
@@ -50,7 +51,8 @@ Notebooks -[hidden]right- Config
 Config -[hidden]down- LiteratureRetrieval
 LiteratureRetrieval -[hidden]down- Extraction
 Extraction -[hidden]down- Normalization
-Normalization -[hidden]right- TraitMatching
+Normalization -[hidden]down- AIReview
+AIReview -[hidden]right- TraitMatching
 TraitMatching -[hidden]down- MRPreparation
 MRPreparation -[hidden]down- MRMethods
 MRMethods -[hidden]down- Interpretation
@@ -65,17 +67,23 @@ Notebooks --> Normalization : runs workflow
 WebUI --> Config : displays / uses
 WebUI --> LiteratureRetrieval : starts retrieval
 WebUI --> Extraction : starts extraction
-WebUI --> Normalization : starts normalization\nand review
-WebUI --> WebResults : displays summaries\nand review queues
+WebUI --> Normalization : starts normalization
+WebUI --> TraitMatching : starts MR trait matching
+WebUI --> MRMethods : starts transient MR analysis
+WebUI --> WebResults : displays summaries\nand AI review outputs
 WebUI --> SQLite : reads results
-WebResults --> SQLite : reads relations,\nMR outputs, reviews
+WebResults --> SQLite : reads relations\nand MR outputs
 Datasette --> SQLite : browses tables
 
 LiteratureRetrieval --> NCBI : PubMed / PMC requests
 LiteratureRetrieval --> SQLite : stores articles\nand sections
 Extraction --> SQLite : reads sections\nstores relations and evidence
 Normalization --> SQLite : reads entities\nstores normalized terms
-Normalization --> RunMetadata : records runs\nand review decisions
+AIReview --> Normalization : reranks grounding\nand flags uncertainty
+AIReview --> Extraction : checks relation evidence\nand effect sign
+AIReview --> TraitMatching : reviews GWAS dataset\nselection candidates
+AIReview --> Interpretation : reviews MR result\ninterpretation
+Normalization --> RunMetadata : records runs
 RunMetadata --> SQLite : persists
 
 Normalization --> TraitMatching : provides normalized\ncandidate entities

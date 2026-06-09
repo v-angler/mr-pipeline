@@ -11,6 +11,8 @@ MR pipeline.
   conventions.
 - `mr_analysis_environment.md`: Python-first MR analysis environment notes for
   OpenGWAS access and Genal setup.
+- `ai_review_todo.md`: planned AI-only review checks for normalization,
+  relation extraction, GWAS trait matching, and MR results.
 - `../tests/notebooks/exposure_outcome_extraction.example.ipynb`: smoke-test notebook for
   Stage 2 database persistence using an injected fake extractor.
 - `uml/use_case_diagram.puml`: project-level use case diagram.
@@ -18,7 +20,7 @@ MR pipeline.
   calls used by extraction, normalization, and MR trait matching.
 - `uml/pipeline_component.puml`: overall component diagram linking literature
   mining, exposure-outcome extraction, entity normalization, MR analysis,
-  local storage, and user-facing review/result interfaces.
+  local storage, and user-facing result interfaces.
 - `uml/biomedical_literature_activity.puml`: activity diagram for biomedical
   literature mining.
 - `uml/biomedical_literature_component.puml`: component diagram for the
@@ -135,27 +137,11 @@ methods such as Gilda or QuickUMLS. Normalization results are kept separate
 from extracted mentions so multiple methods can be compared against the same
 `extracted_entities` row.
 
-`entity_normalization_reviews` stores human review decisions for normalization
-results. This keeps manual labels such as `correct`, `broad`, `wrong`, and
-`unsure` separate from the normalizer's original `match_status`.
-
-Suggested `entity_normalization_reviews.review_status` values are:
-
-- `correct`: the normalized concept is an appropriate match for the extracted
-  entity mention in context.
-- `broad`: the normalized concept is related but too general, such as mapping a
-  phrase about uric acid production to the broader concept `uric acid`.
-- `wrong`: the normalized concept is incorrect for the mention or context.
-- `unsure`: the reviewer cannot confidently decide from the available evidence.
-
-These human review labels are intentionally separate from
-`entity_normalizations.match_status`, which records the normalizer's automatic
-decision such as accepted, needs review, variant match, or unresolved. The human
-labels are used for later error analysis and method evaluation.
-
-TODO: Add relation-level human review later. A future review table should
-separately assess whether an extracted exposure-outcome relation, exposure
-entity, outcome entity, effect sign, and evidence span are correct.
+Manual review is no longer part of the planned workflow. Review and reranking
+steps should be handled by AI components that write machine-readable decisions,
+confidence scores, and reasoning summaries. The current priority is AI review
+for entity normalization, relation extraction, GWAS trait matching, and MR
+result interpretation; see `ai_review_todo.md`.
 
 `exposure_outcome_relations` stores candidate exposure/outcome pairs. Exposure
 and outcome are both references to `extracted_entities` because a stored entity

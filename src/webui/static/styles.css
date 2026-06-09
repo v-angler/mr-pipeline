@@ -189,7 +189,7 @@ section {
 
 .metrics-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 12px;
 }
 
@@ -414,6 +414,12 @@ tr:last-child td {
   margin-bottom: 8px;
 }
 
+.trait-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
 .review-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(180px, 1fr));
@@ -508,6 +514,7 @@ iframe {
 
   .metrics-grid,
   .compact-grid,
+  .trait-grid,
   .review-grid,
   .review-actions {
     grid-template-columns: 1fr;

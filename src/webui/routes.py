@@ -207,7 +207,7 @@ async def normalization(
     message: str | None = None,
     error: str | None = None,
 ) -> HTMLResponse:
-    """Render normalization controls and review queue."""
+    """Render normalization controls."""
     return _render_normalization(
         request,
         normalization_run_id=normalization_run_id,
@@ -237,66 +237,73 @@ async def normalization_run_submit(
         return _redirect("/normalization", error=str(error))
 
 
-@router.post(
-    "/normalization/review/{entity_normalization_id}", response_class=HTMLResponse
-)
-async def normalization_review_submit(
+@router.get("/mr-analysis", response_class=HTMLResponse)
+async def mr_analysis_form(
     request: Request,
-    entity_normalization_id: int,
-    normalization_run_id: int = Form(...),
-    review_status: str = Form(...),
-    review_note: str = Form(""),
-    reviewer: str = Form(""),
-) -> Any:
-    """Save a review decision and return the next review item."""
-    try:
-        services.save_normalization_review(
-            _project_root(request),
-            entity_normalization_id=entity_normalization_id,
-            review_status=review_status,
-            review_note=review_note,
-            reviewer=reviewer,
-        )
-    except Exception as error:
-        if _is_htmx(request):
-            return _render(
-                request,
-                "partials/normalization_card.html",
-                {
-                    "error": str(error),
-                    "review_item": services.next_normalization_review_item(
-                        _project_root(request),
-                        normalization_run_id,
-                    ),
-                    "review_statuses": services.REVIEW_STATUSES,
-                    "selected_normalization_run_id": normalization_run_id,
-                },
-            )
-        return _redirect(
-            "/normalization",
-            normalization_run_id=normalization_run_id,
-            error=str(error),
-        )
+    message: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
+    """Render MR analysis controls."""
+    return _render_mr_analysis(request, {"message": message, "error": error})
 
-    if _is_htmx(request):
-        return _render(
+
+@router.post("/mr-analysis", response_class=HTMLResponse)
+async def mr_analysis_submit(
+    request: Request,
+    exposure_text: str = Form(...),
+    outcome_text: str = Form(...),
+    exposure_normalized_name: str = Form(""),
+    outcome_normalized_name: str = Form(""),
+    evidence_text: str = Form(""),
+    population: str = Form(""),
+    max_candidates: int = Form(20),
+    max_results_per_query: str = Form(""),
+    use_cache: bool = Form(False),
+    run_methods: bool = Form(False),
+) -> HTMLResponse:
+    """Run transient MR analysis and render the result summary."""
+    form_values = {
+        "exposure_text": exposure_text,
+        "outcome_text": outcome_text,
+        "exposure_normalized_name": exposure_normalized_name,
+        "outcome_normalized_name": outcome_normalized_name,
+        "evidence_text": evidence_text,
+        "population": population,
+        "max_candidates": max_candidates,
+        "max_results_per_query": max_results_per_query,
+        "use_cache": use_cache,
+        "run_methods": run_methods,
+    }
+    try:
+        result = services.run_mr_analysis_from_form(
+            _project_root(request),
+            exposure_text=exposure_text,
+            outcome_text=outcome_text,
+            exposure_normalized_name=exposure_normalized_name,
+            outcome_normalized_name=outcome_normalized_name,
+            evidence_text=evidence_text,
+            population=population,
+            max_candidates=max_candidates,
+            max_results_per_query=_optional_int_form(max_results_per_query),
+            use_cache=use_cache,
+            run_methods=run_methods,
+        )
+        return _render_mr_analysis(
             request,
-            "partials/normalization_card.html",
             {
-                "message": "Review saved.",
-                "review_item": services.next_normalization_review_item(
-                    _project_root(request),
-                    normalization_run_id,
-                ),
-                "review_statuses": services.REVIEW_STATUSES,
-                "selected_normalization_run_id": normalization_run_id,
+                "message": "MR analysis completed.",
+                "mr_result": result,
+                **form_values,
             },
         )
-    return _redirect(
-        "/normalization",
-        normalization_run_id=normalization_run_id,
-        message="Review saved.",
-    )
+    except Exception as error:
+        return _render_mr_analysis(
+            request,
+            {
+                "error": str(error),
+                **form_values,
+            },
+        )
 
 
 @router.get("/runs", response_class=HTMLResponse)
@@ -315,6 +322,7 @@ async def runs(
             "error": error,
             "extraction_runs": services.list_extraction_runs(root, limit=100),
             "normalization_runs": services.list_normalization_runs(root, limit=100),
+            "mr_runs": services.list_mr_runs(root, limit=100),
         },
     )
 
@@ -398,6 +406,26 @@ def _render_normalization(
     return _render(request, "normalization.html", context)
 
 
+def _render_mr_analysis(
+    request: Request, extra: dict[str, Any] | None = None
+) -> HTMLResponse:
+    context = {
+        "exposure_text": "",
+        "outcome_text": "",
+        "exposure_normalized_name": "",
+        "outcome_normalized_name": "",
+        "evidence_text": "",
+        "population": "",
+        "max_candidates": 20,
+        "max_results_per_query": "",
+        "use_cache": True,
+        "run_methods": False,
+    }
+    if extra:
+        context.update(extra)
+    return _render(request, "mr_analysis.html", context)
+
+
 def _render(
     request: Request, template_name: str, context: dict[str, Any]
 ) -> HTMLResponse:
@@ -417,6 +445,7 @@ def _render(
                     ("/literature-retrieval", "Literature Retrieval"),
                     ("/extraction", "Extraction"),
                     ("/normalization", "Normalization"),
+                    ("/mr-analysis", "MR Analysis"),
                 ],
             },
             {
@@ -454,5 +483,6 @@ def _redirect(path: str, **params: Any) -> RedirectResponse:
     return RedirectResponse(f"{path}{suffix}", status_code=303)
 
 
-def _is_htmx(request: Request) -> bool:
-    return request.headers.get("HX-Request", "").lower() == "true"
+def _optional_int_form(value: str) -> int | None:
+    cleaned = value.strip()
+    return int(cleaned) if cleaned else None
