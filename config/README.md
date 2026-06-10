@@ -2,8 +2,9 @@
 
 ## AI Prompt Caching
 
-The AI prompt templates in `default.yml` are organized to make provider-side
-prefix caching more likely to work:
+The AI prompt templates in `ai_prompts.yml` are organized to make provider-side
+prefix caching more likely to work. `default.yml` keeps only runtime behavior
+such as provider settings, task thinking flags, and `ai.prompts_path`.
 
 - keep the shared system prefix stable;
 - keep task instructions and output schemas stable;

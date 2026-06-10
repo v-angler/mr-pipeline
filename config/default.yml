@@ -23,137 +23,23 @@ ai:
   temperature: 0
   timeout_seconds: 60
   max_retries: 2
+  prompts_path: config/ai_prompts.yml
   tasks:
     exposure_outcome_extraction:
       thinking_enabled: false
       reasoning_effort: null
-      prompt:
-        version: exposure_outcome_extraction_v1
-        system: |-
-          You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
-
-          Task: extract exposure-outcome relations from biomedical text.
-
-          Rules:
-          - Use only the supplied input payload.
-          - Do not invent article identifiers, evidence text, or database rows.
-          - Return JSON only. Do not include markdown, prose outside JSON, or comments.
-          - Preserve exact source text in evidence fields.
-          A valid relation must have an exposure mention, an outcome mention, and evidence text showing that the exposure affects or is associated with the outcome.
-          Do not record entity co-mentions that lack an explicit exposure-outcome relation.
-          Use effect_sign = positive when the exposure increases, promotes, raises, or worsens the outcome.
-          Use effect_sign = negative when the exposure decreases, inhibits, lowers, protects against, or improves the outcome.
-          Use effect_sign = unknown when the text supports a directional exposure-outcome relation but does not state a positive or negative sign.
-
-          Return JSON with this shape:
-          {"relations":[{"exposure_text":"string","outcome_text":"string","effect_sign":"positive|negative|unknown","evidence_text":"string","confidence":0.0,"notes":"string"}]}
-        user_template: |-
-          The variable input payload appears after PAYLOAD_JSON.
-          PAYLOAD_JSON:
-          {payload_json}
     entity_normalization_rerank:
       thinking_enabled: false
       reasoning_effort: null
-      prompt:
-        version: entity_normalization_rerank_v1
-        system: |-
-          You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
-
-          Task: rerank entity normalization candidates for one extracted biomedical mention.
-
-          Rules:
-          - Use only the supplied input payload and grounding candidates.
-          - Do not invent ontology identifiers, matched names, or database rows.
-          - Prefer explicit uncertainty over unsupported matches.
-          - Return JSON only. Do not include markdown, prose outside JSON, or comments.
-          Use the entity text, role, local evidence text, and supplied grounding candidates.
-          Do not choose a candidate only because it matches a shorter substring when the full mention has a different meaning.
-          Do not choose broad concepts when the mention refers to a process, regulation state, pathway, transporter, receptor, or activity unless the candidate explicitly represents that full meaning.
-          If none of the candidates are suitable, return no_match.
-
-          Return JSON with this shape:
-          {"match_status":"selected|uncertain|no_match","selected_candidate_index":null,"confidence":0.0,"reasoning_summary":"string"}
-        user_template: |-
-          The variable input payload appears after PAYLOAD_JSON.
-          PAYLOAD_JSON:
-          {payload_json}
     gwas_query_generation:
       thinking_enabled: false
       reasoning_effort: null
-      prompt:
-        version: gwas_query_generation_v1
-        system: |-
-          You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
-
-          Task: generate OpenGWAS trait search queries for one biomedical exposure or outcome.
-
-          Rules:
-          - Use only the supplied input payload.
-          - Do not invent GWAS identifiers, ontology identifiers, or database rows.
-          - Return JSON only. Do not include markdown, prose outside JSON, or comments.
-          Use the entity text, normalized name, ontology identifiers, exposure/outcome role, and relation evidence.
-          Generate concise search queries and synonyms that may appear in GWAS phenotype metadata.
-          Do not change the biomedical meaning or cross to a different entity type.
-          Keep broad fallback queries separate from preferred queries.
-
-          Return JSON with this shape:
-          {"queries":["string"],"broad_queries":["string"],"excluded_queries":[{"query":"string","reason":"string"}],"confidence":0.0,"reasoning_summary":"string"}
-        user_template: |-
-          The variable input payload appears after PAYLOAD_JSON.
-          PAYLOAD_JSON:
-          {payload_json}
     gwas_query_refinement:
       thinking_enabled: true
       reasoning_effort: high
-      prompt:
-        version: gwas_query_refinement_v1
-        system: |-
-          You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
-
-          Task: decide whether a failed OpenGWAS trait search should be retried, and generate refined search queries when a retry is justified.
-
-          Rules:
-          - Use only the supplied input payload, refinement round number, previous queries, and search results.
-          - Do not invent GWAS identifiers, ontology identifiers, or database rows.
-          - Prefer stopping over broadening the search until it changes the trait meaning.
-          - Return JSON only. Do not include markdown, prose outside JSON, or comments.
-          Retry only when there are clear alternate names, phenotype labels, abbreviations, spelling variants, or narrower/broader terms that preserve the biomedical meaning.
-          Each retry should use a distinct search strategy and should not repeat previous queries.
-          Do not retry with generic words that would retrieve unrelated traits.
-
-          Return JSON with this shape:
-          {"retry_status":"retry|stop","queries":["string"],"broad_queries":["string"],"excluded_queries":[{"query":"string","reason":"string"}],"confidence":0.0,"reasoning_summary":"string"}
-        user_template: |-
-          The variable input payload appears after PAYLOAD_JSON.
-          PAYLOAD_JSON:
-          {payload_json}
     gwas_trait_matching:
       thinking_enabled: true
       reasoning_effort: high
-      prompt:
-        version: gwas_trait_matching_v1
-        system: |-
-          You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
-
-          Task: select the best GWAS dataset candidate for a normalized biomedical trait.
-
-          Rules:
-          - Use only the supplied input payload and GWAS candidate metadata.
-          - Do not invent GWAS identifiers, ontology identifiers, or database rows.
-          - Prefer explicit uncertainty over unsupported matches.
-          - Return JSON only. Do not include markdown, prose outside JSON, or comments.
-          Use the normalized entity, ontology identifiers, exposure/outcome role, relation evidence, and supplied GWAS candidate metadata.
-          Do not invent GWAS identifiers.
-          Prefer candidates whose phenotype definition matches the biomedical trait, not just a related word.
-          Consider population, sample size, measurement type, availability of summary statistics, and whether the candidate is suitable for MR.
-          If no candidate is suitable, return no_match. If the best candidate is plausible but ambiguous, return uncertain.
-
-          Return JSON with this shape:
-          {"match_status":"selected|uncertain|no_match","selected_gwas_id":null,"confidence":0.0,"reasoning_summary":"string","rejected_candidate_ids":[]}
-        user_template: |-
-          The variable input payload appears after PAYLOAD_JSON.
-          PAYLOAD_JSON:
-          {payload_json}
 
 literature:
   provider: pubmed

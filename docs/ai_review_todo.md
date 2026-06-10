@@ -29,7 +29,7 @@ compared across methods.
 ## Open Implementation Work
 
 - Add task prompts for relation review and MR result interpretation under
-  `config/default.yml`.
+  `config/ai_prompts.yml`.
 - Add a shared AI review service that can be called by extraction,
   normalization, GWAS trait matching, MR analysis, and WebUI.
 - Decide whether AI review outputs need dedicated SQLite tables or can initially

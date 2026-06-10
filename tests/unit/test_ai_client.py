@@ -109,6 +109,37 @@ def test_load_prompt_templates_combines_shared_prefix_and_task_prompt():
     assert template.user_template == "PAYLOAD_JSON:\n{payload_json}"
 
 
+def test_load_prompt_templates_reads_default_external_prompt_file():
+    with DEFAULT_CONFIG_PATH.open("r", encoding="utf-8") as config_file:
+        config = yaml.safe_load(config_file)
+
+    templates = load_prompt_templates(config)
+
+    template = templates["gwas_trait_matching"]
+    assert template.version == "gwas_trait_matching_v1"
+    assert "select the best GWAS dataset candidate" in template.system_prompt
+    assert template.user_template.endswith("{payload_json}")
+
+
+def test_load_prompt_templates_can_read_external_file_without_task_settings(tmp_path):
+    prompts_path = tmp_path / "ai_prompts.yml"
+    prompts_path.write_text(
+        """
+prompts:
+  gwas_trait_matching:
+    version: gwas_trait_matching_test
+    system: Test system prompt.
+    user_template: "PAYLOAD_JSON:\\n{payload_json}"
+""",
+        encoding="utf-8",
+    )
+
+    templates = load_prompt_templates({"ai": {"prompts_path": str(prompts_path)}})
+
+    assert templates["gwas_trait_matching"].version == "gwas_trait_matching_test"
+    assert templates["gwas_trait_matching"].system_prompt == "Test system prompt."
+
+
 def test_build_ai_request_places_variable_payload_after_stable_prefix():
     request = build_ai_request(
         {
