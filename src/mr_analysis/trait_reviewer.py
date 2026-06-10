@@ -40,14 +40,16 @@ def review_gwas_trait_candidates(
     if match_status not in VALID_AI_MATCH_STATUSES:
         return None
 
-    selected_candidate = _selected_candidate(parsed, candidates, match_status)
-    if match_status == "selected" and selected_candidate is None:
+    accepted_candidates = _accepted_candidates(parsed, candidates, match_status)
+    run_candidate = accepted_candidates[0] if accepted_candidates else None
+    if match_status == "selected" and run_candidate is None:
         return None
 
     return GWASTraitSelection(
         target=target,
-        candidate=selected_candidate,
+        candidate=run_candidate,
         match_status=match_status,
+        accepted_candidates=accepted_candidates,
         confidence=_optional_float(parsed.get("confidence")),
         reasoning_summary=_clean_optional_string(parsed.get("reasoning_summary")),
         rejected_candidate_ids=_string_list(parsed.get("rejected_candidate_ids")),
@@ -101,26 +103,35 @@ def _response_json(response: Any) -> dict[str, Any] | list[Any] | None:
         return None
 
 
-def _selected_candidate(
+def _accepted_candidates(
     parsed: dict[str, Any],
     candidates: list[GWASTraitCandidate],
     match_status: str,
-) -> GWASTraitCandidate | None:
-    selected_gwas_id = parsed.get("selected_gwas_id")
-    if selected_gwas_id in (None, ""):
-        return None
-
-    selected_candidate = next(
-        (
-            candidate
-            for candidate in candidates
-            if candidate.dataset.provider_dataset_id == str(selected_gwas_id)
-        ),
-        None,
-    )
+) -> list[GWASTraitCandidate]:
     if match_status == "no_match":
-        return None
-    return selected_candidate
+        return []
+
+    accepted_ids = _string_list(parsed.get("accepted_gwas_ids"))
+    if not accepted_ids:
+        selected_gwas_id = parsed.get("selected_gwas_id")
+        accepted_ids = (
+            [str(selected_gwas_id)] if selected_gwas_id not in (None, "") else []
+        )
+
+    candidates_by_id = {
+        candidate.dataset.provider_dataset_id: candidate for candidate in candidates
+    }
+    accepted = []
+    seen = set()
+    for gwas_id in accepted_ids:
+        if gwas_id in seen:
+            continue
+        candidate = candidates_by_id.get(gwas_id)
+        if candidate is None:
+            continue
+        accepted.append(candidate)
+        seen.add(gwas_id)
+    return accepted
 
 
 def _optional_float(value: Any) -> float | None:

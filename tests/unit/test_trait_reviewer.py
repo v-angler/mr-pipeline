@@ -33,10 +33,10 @@ def test_review_gwas_trait_candidates_selects_valid_ai_choice():
     ai_client = FakeAIClient(
         {
             "match_status": "selected",
-            "selected_gwas_id": "ieu-b-5137",
+            "accepted_gwas_ids": ["ieu-b-5137", "ieu-a-1"],
             "confidence": 0.93,
-            "reasoning_summary": "Largest matching European urate dataset.",
-            "rejected_candidate_ids": ["ieu-a-1"],
+            "reasoning_summary": "Both are matching urate datasets.",
+            "rejected_candidate_ids": [],
             "retry_queries": [],
         }
     )
@@ -53,8 +53,12 @@ def test_review_gwas_trait_candidates_selects_valid_ai_choice():
     assert selection.match_status == "selected"
     assert selection.candidate is not None
     assert selection.candidate.dataset.provider_dataset_id == "ieu-b-5137"
+    assert [
+        candidate.dataset.provider_dataset_id
+        for candidate in selection.accepted_candidates
+    ] == ["ieu-b-5137", "ieu-a-1"]
     assert selection.confidence == 0.93
-    assert selection.rejected_candidate_ids == ["ieu-a-1"]
+    assert selection.rejected_candidate_ids == []
     assert ai_client.requests[0].task_type == "gwas_trait_matching"
     assert ai_client.requests[0].metadata == {
         "role": "outcome",
@@ -75,7 +79,6 @@ def test_review_gwas_trait_candidates_accepts_no_match_with_retry_queries():
     ai_client = FakeAIClient(
         {
             "match_status": "no_match",
-            "selected_gwas_id": None,
             "confidence": 0.86,
             "reasoning_summary": "BMI does not represent gut microbiota.",
             "retry_queries": ["gut microbiome", "intestinal microbiome"],
@@ -92,6 +95,7 @@ def test_review_gwas_trait_candidates_accepts_no_match_with_retry_queries():
     assert selection is not None
     assert selection.match_status == "no_match"
     assert selection.candidate is None
+    assert selection.accepted_candidates == []
     assert selection.retry_queries == ["gut microbiome", "intestinal microbiome"]
 
 
@@ -108,7 +112,7 @@ def test_review_gwas_trait_candidates_rejects_invalid_selected_id():
     ai_client = FakeAIClient(
         {
             "match_status": "selected",
-            "selected_gwas_id": "missing-id",
+            "accepted_gwas_ids": ["missing-id"],
             "confidence": 0.9,
             "reasoning_summary": "Invalid id.",
         }
@@ -122,6 +126,43 @@ def test_review_gwas_trait_candidates_rejects_invalid_selected_id():
     )
 
     assert selection is None
+
+
+def test_review_gwas_trait_candidates_uses_first_accepted_candidate_for_current_run():
+    target = TraitMatchTarget(role="outcome", entity_text="serum urate")
+    candidates = [
+        score_gwas_trait_candidate(
+            target,
+            _dataset("ieu-a-1", "Urate", 1000),
+            query="urate",
+            population="EUR",
+        ),
+        score_gwas_trait_candidate(
+            target,
+            _dataset("ieu-b-5137", "Urate", 440466),
+            query="urate",
+            population="EUR",
+        ),
+    ]
+    ai_client = FakeAIClient(
+        {
+            "match_status": "selected",
+            "accepted_gwas_ids": ["ieu-a-1", "ieu-b-5137"],
+            "confidence": 0.9,
+            "reasoning_summary": "Both candidates match.",
+        }
+    )
+
+    selection = review_gwas_trait_candidates(
+        target,
+        candidates,
+        config=_ai_config(),
+        ai_client=ai_client,
+    )
+
+    assert selection is not None
+    assert selection.candidate is candidates[0]
+    assert selection.accepted_candidates == candidates
 
 
 class FakeAIClient:

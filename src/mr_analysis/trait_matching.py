@@ -50,11 +50,12 @@ class GWASTraitCandidate:
 
 @dataclass
 class GWASTraitSelection:
-    """Selected GWAS trait candidate for one target."""
+    """Reviewed GWAS trait candidates for one target."""
 
     target: TraitMatchTarget
     candidate: GWASTraitCandidate | None
     match_status: str
+    accepted_candidates: list[GWASTraitCandidate] = field(default_factory=list)
     confidence: float | None = None
     reasoning_summary: str | None = None
     rejected_candidate_ids: list[str] = field(default_factory=list)
@@ -152,6 +153,7 @@ def select_gwas_trait_candidate(
         match_status=(
             "selected" if candidate.match_status == "candidate" else "uncertain"
         ),
+        accepted_candidates=[candidate],
         confidence=min(candidate.score / 100.0, 1.0),
         reasoning_summary="Selected highest-scoring rule-based GWAS trait candidate.",
         selection_method="score",

@@ -162,14 +162,16 @@ def main() -> None:
             f"method={selection.selection_method} "
             f"confidence={selection.confidence}"
         )
-        if selection.candidate is not None:
-            dataset = selection.candidate.dataset
+        if selection.accepted_candidates:
             print(
-                f"  selected={dataset.provider_dataset_id} "
-                f"trait={dataset.trait_name}"
+                "  accepted="
+                + ", ".join(
+                    candidate.dataset.provider_dataset_id
+                    for candidate in selection.accepted_candidates
+                )
             )
         else:
-            print("  selected=none")
+            print("  accepted=none")
         if selection.reasoning_summary:
             print(f"  reasoning={selection.reasoning_summary}")
         if selection.rejected_candidate_ids:

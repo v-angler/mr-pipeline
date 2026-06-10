@@ -821,6 +821,10 @@ def _trait_match_summary(match) -> dict[str, Any]:
                 "confidence": match.selection.confidence,
                 "selection_method": match.selection.selection_method,
                 "reasoning_summary": match.selection.reasoning_summary,
+                "accepted_candidate_ids": [
+                    candidate.dataset.provider_dataset_id
+                    for candidate in match.selection.accepted_candidates
+                ],
                 "rejected_candidate_ids": match.selection.rejected_candidate_ids,
                 "retry_queries": match.selection.retry_queries,
             }

@@ -241,6 +241,14 @@ def _persist_selected_candidate(
                 "selection_method": (
                     selection.selection_method if selection else "score"
                 ),
+                "accepted_candidate_ids": (
+                    [
+                        candidate.dataset.provider_dataset_id
+                        for candidate in selection.accepted_candidates
+                    ]
+                    if selection
+                    else [selected_candidate.dataset.provider_dataset_id]
+                ),
                 "rejected_candidate_ids": (
                     selection.rejected_candidate_ids if selection else []
                 ),

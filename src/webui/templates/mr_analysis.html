@@ -126,12 +126,15 @@
             {% if match.selection.reasoning_summary %}
               <p>{{ match.selection.reasoning_summary }}</p>
             {% endif %}
+            {% if match.selection.accepted_candidate_ids %}
+              <p class="meta">Accepted datasets: {{ match.selection.accepted_candidate_ids|join(", ") }}</p>
+            {% endif %}
             {% if match.selection.retry_queries %}
               <p class="meta">Suggested retry queries: {{ match.selection.retry_queries|join(", ") }}</p>
             {% endif %}
           {% endif %}
 
-          <div class="label">Selected dataset</div>
+          <div class="label">Current run dataset</div>
           {% if match.selected %}
             <p>
               <strong>{{ match.selected.provider_dataset_id }}</strong>
@@ -141,7 +144,7 @@
               · score={{ "%.2f"|format(match.selected.score) }}
             </p>
           {% else %}
-            <p class="empty">No selected dataset.</p>
+            <p class="empty">No dataset available for the current MR run.</p>
           {% endif %}
 
           <div class="label">Top candidates</div>

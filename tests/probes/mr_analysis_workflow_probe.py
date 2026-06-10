@@ -241,6 +241,14 @@ def _print_trait_match(label: str, match) -> None:
         )
         if match.selection.reasoning_summary:
             print(f"    reasoning: {match.selection.reasoning_summary}")
+        if match.selection.accepted_candidates:
+            print(
+                "    accepted: "
+                + ", ".join(
+                    candidate.dataset.provider_dataset_id
+                    for candidate in match.selection.accepted_candidates
+                )
+            )
         if match.selection.retry_queries:
             print(f"    retry_queries: {', '.join(match.selection.retry_queries)}")
 

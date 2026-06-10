@@ -131,7 +131,7 @@ def test_run_mr_analysis_stops_when_ai_trait_match_is_uncertain():
     ai_client = FakeAIClient(
         {
             "match_status": "uncertain",
-            "selected_gwas_id": "ieu-a-2",
+            "accepted_gwas_ids": ["ieu-a-2"],
             "confidence": 0.52,
             "reasoning_summary": "Candidate is plausible but not reliable enough.",
             "retry_queries": ["body mass"],
