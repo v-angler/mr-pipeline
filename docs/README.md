@@ -18,8 +18,10 @@ MR pipeline.
 - `../tests/notebooks/exposure_outcome_extraction.example.ipynb`: smoke-test notebook for
   Stage 2 database persistence using an injected fake extractor.
 - `uml/use_case_diagram.puml`: project-level use case diagram.
-- `uml/ai_component.puml`: shared AI component diagram for provider-neutral AI
-  calls used by extraction, normalization, and MR trait matching.
+- `uml/ai_component.puml`: shared AI component diagram showing the
+  provider-neutral `src/ai` layer, prompt/config flow, provider fallback
+  behavior, and pipeline tasks that call AI: extraction, normalization, GWAS
+  trait matching, and MR dataset-pair selection.
 - `uml/pipeline_component.puml`: overall component diagram linking literature
   mining, exposure-outcome extraction, entity normalization, MR analysis,
   local storage, and user-facing result interfaces.

@@ -9,10 +9,10 @@ start
 :Select candidate\nexposure-outcome relation;
 :Load relation evidence,\nentities, and normalized terms;
 
-if (Exposure and outcome\nterms available?) then (yes)
+if (Exposure and outcome\nsearch labels available?) then (yes)
   :Load AI task config and prompt\nfor gwas_query_generation;
 else (no)
-  :Record missing normalized\ntrait terms;
+  :Record missing exposure\nor outcome search labels;
   #red:Exit with unresolved\ntrait status;
   stop
 endif
