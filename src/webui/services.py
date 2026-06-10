@@ -11,6 +11,7 @@ from typing import Any
 
 import yaml
 
+from ai import create_ai_client
 from exposure_outcome import (
     extract_exposure_outcome_relations,
     normalize_extracted_entities,
@@ -336,9 +337,10 @@ def run_mr_analysis_from_form(
     config = copy.deepcopy(load_runtime_config(project_root))
     gwas_config = config.get("gwas", {})
     trait_search_config = gwas_config.get("trait_search", {})
-    resolved_population = population.strip() or gwas_config.get("population")
-    resolved_max_candidates = max_candidates or int(
-        trait_search_config.get("max_candidates_per_query", 20)
+    resolved_population = _resolve_population_preference(population)
+    resolved_max_candidates = _resolve_candidate_limit(
+        max_candidates,
+        trait_search_config,
     )
 
     exposure = TraitMatchTarget(
@@ -354,11 +356,15 @@ def run_mr_analysis_from_form(
         evidence_text=evidence_text.strip() or None,
     )
     client = OpenGWASClient.from_config(config, project_root)
+    ai_client = (
+        create_ai_client(config) if config.get("ai", {}).get("enabled") else None
+    )
     result = run_mr_analysis(
         exposure=exposure,
         outcome=outcome,
         search_client=client,
         analysis_client=client if run_methods else None,
+        ai_client=ai_client,
         config=config,
         max_candidates=resolved_max_candidates,
         max_results_per_query=max_results_per_query,
@@ -367,6 +373,29 @@ def run_mr_analysis_from_form(
         run_methods=run_methods,
     )
     return _mr_workflow_summary(result, client.last_allowance_headers)
+
+
+def list_gwas_population_options(project_root: Path) -> list[str]:
+    """Return known GWAS dataset populations already stored locally."""
+    connection = _connect_existing(project_root)
+    if connection is None:
+        return []
+    try:
+        if not _table_exists(connection, "gwas_datasets"):
+            return []
+        rows = _safe_fetchall(
+            connection,
+            """
+            SELECT DISTINCT population
+            FROM gwas_datasets
+            WHERE population IS NOT NULL
+              AND TRIM(population) != ''
+            ORDER BY population COLLATE NOCASE
+            """,
+        )
+        return [str(row["population"]) for row in rows]
+    finally:
+        connection.close()
 
 
 def list_extraction_runs(
@@ -792,6 +821,8 @@ def _trait_match_summary(match) -> dict[str, Any]:
                 "confidence": match.selection.confidence,
                 "selection_method": match.selection.selection_method,
                 "reasoning_summary": match.selection.reasoning_summary,
+                "rejected_candidate_ids": match.selection.rejected_candidate_ids,
+                "retry_queries": match.selection.retry_queries,
             }
             if match.selection
             else None
@@ -822,6 +853,24 @@ def _removed_reason_counts(removed_snps: list[Any]) -> dict[str, int]:
         reason = snp.remove_reason or "unknown"
         counts[reason] = counts.get(reason, 0) + 1
     return counts
+
+
+def _resolve_candidate_limit(
+    max_candidates: int | None,
+    trait_search_config: dict[str, Any],
+) -> int | None:
+    if max_candidates is None:
+        return int(trait_search_config.get("max_candidates_per_query", 20))
+    if max_candidates <= 0:
+        return None
+    return max_candidates
+
+
+def _resolve_population_preference(population: str) -> str | None:
+    value = population.strip()
+    if not value or value.casefold() == "all":
+        return None
+    return value
 
 
 def _read_optional_yaml(path: Path) -> dict[str, Any]:

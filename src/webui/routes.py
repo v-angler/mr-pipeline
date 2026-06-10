@@ -256,7 +256,7 @@ async def mr_analysis_submit(
     outcome_normalized_name: str = Form(""),
     evidence_text: str = Form(""),
     population: str = Form(""),
-    max_candidates: int = Form(20),
+    max_candidates: str = Form(""),
     max_results_per_query: str = Form(""),
     use_cache: bool = Form(False),
     run_methods: bool = Form(False),
@@ -283,7 +283,7 @@ async def mr_analysis_submit(
             outcome_normalized_name=outcome_normalized_name,
             evidence_text=evidence_text,
             population=population,
-            max_candidates=max_candidates,
+            max_candidates=_optional_int_form(max_candidates),
             max_results_per_query=_optional_int_form(max_results_per_query),
             use_cache=use_cache,
             run_methods=run_methods,
@@ -409,14 +409,16 @@ def _render_normalization(
 def _render_mr_analysis(
     request: Request, extra: dict[str, Any] | None = None
 ) -> HTMLResponse:
+    root = _project_root(request)
     context = {
         "exposure_text": "",
         "outcome_text": "",
         "exposure_normalized_name": "",
         "outcome_normalized_name": "",
         "evidence_text": "",
-        "population": "",
-        "max_candidates": 20,
+        "population": "ALL",
+        "population_options": services.list_gwas_population_options(root),
+        "max_candidates": "",
         "max_results_per_query": "",
         "use_cache": True,
         "run_methods": False,

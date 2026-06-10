@@ -86,6 +86,17 @@ a:hover {
   position: relative;
 }
 
+.nav-dropdown::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 29;
+  display: none;
+  height: 12px;
+}
+
 .dropdown-menu {
   position: absolute;
   top: calc(100% + 6px);
@@ -100,6 +111,8 @@ a:hover {
   padding: 6px;
 }
 
+.nav-dropdown:hover::after,
+.nav-dropdown:focus-within::after,
 .nav-dropdown:hover .dropdown-menu,
 .nav-dropdown:focus-within .dropdown-menu {
   display: block;
@@ -230,6 +243,17 @@ aside {
   line-height: 1.2;
 }
 
+.retained-snp-summary {
+  width: min(260px, 100%);
+  margin-top: 12px;
+  border-color: #b9dfd1;
+  background: #f0faf6;
+}
+
+.retained-snp-summary strong {
+  color: var(--success);
+}
+
 .tool-form,
 .review-panel,
 .database-panel,
@@ -309,6 +333,22 @@ button:disabled {
 .filter-bar > input,
 .filter-bar > select {
   flex: 1 1 180px;
+}
+
+.advanced-options {
+  margin: 4px 0 16px;
+}
+
+.advanced-options summary {
+  width: fit-content;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.advanced-options-body {
+  padding-top: 12px;
 }
 
 .check-row {
@@ -396,6 +436,12 @@ tr:last-child td {
   border: 1px solid #f0b8b3;
   background: #fff1f0;
   color: var(--danger);
+}
+
+.notice.running {
+  border: 1px solid #b8d5e8;
+  background: #eef7fc;
+  color: #245a73;
 }
 
 .record-block {

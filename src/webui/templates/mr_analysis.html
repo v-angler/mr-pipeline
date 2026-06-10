@@ -10,39 +10,39 @@
 </section>
 
 <section>
-  <form class="tool-form" method="post" action="/mr-analysis">
-    <div class="two-column">
-      <div>
+  <form id="mr-analysis-form" class="tool-form" method="post" action="/mr-analysis">
+    <div class="form-row">
+      <label>
+        Exposure
+        <input type="text" name="exposure_text" value="{{ exposure_text }}" required>
+      </label>
+      <label>
+        Outcome
+        <input type="text" name="outcome_text" value="{{ outcome_text }}" required>
+      </label>
+    </div>
+
+    <details class="advanced-options">
+      <summary>Advanced options</summary>
+      <div class="advanced-options-body">
         <label>
-          Exposure
-          <input type="text" name="exposure_text" value="{{ exposure_text }}" required>
-        </label>
-        <label>
-          Exposure normalized name
-          <input type="text" name="exposure_normalized_name" value="{{ exposure_normalized_name }}">
-        </label>
-        <label>
-          Outcome
-          <input type="text" name="outcome_text" value="{{ outcome_text }}" required>
-        </label>
-        <label>
-          Outcome normalized name
-          <input type="text" name="outcome_normalized_name" value="{{ outcome_normalized_name }}">
-        </label>
-      </div>
-      <div>
-        <label>
-          Evidence text
+          Evidence context
           <textarea name="evidence_text" rows="5">{{ evidence_text }}</textarea>
         </label>
         <div class="form-row">
           <label>
-            Population
-            <input type="text" name="population" value="{{ population }}" placeholder="EUR">
+            Population preference
+            <input type="text" name="population" value="{{ population }}" list="gwas-population-options">
+            <datalist id="gwas-population-options">
+              <option value="ALL"></option>
+              {% for option in population_options %}
+                <option value="{{ option }}"></option>
+              {% endfor %}
+            </datalist>
           </label>
           <label>
-            Max candidates
-            <input type="number" name="max_candidates" min="1" max="100" value="{{ max_candidates }}">
+            Candidate limit
+            <input type="number" name="max_candidates" min="0" max="100" value="{{ max_candidates }}">
           </label>
           <label>
             Max results per query
@@ -58,8 +58,12 @@
           Run MR methods after trait matching
         </label>
       </div>
+    </details>
+
+    <div id="mr-analysis-running" class="notice running" role="status" aria-live="polite" hidden>
+      Running MR analysis...
     </div>
-    <button type="submit">Run MR analysis</button>
+    <button id="mr-analysis-submit" type="submit" data-running-text="Running...">Run MR analysis</button>
   </form>
 </section>
 
@@ -111,6 +115,22 @@
             {% endfor %}
           </ul>
 
+          {% if match.selection %}
+            <div class="label">Selection review</div>
+            <p class="meta">
+              {{ match.selection.match_status }} via {{ match.selection.selection_method }}
+              {% if match.selection.confidence is not none %}
+                · confidence={{ "%.2f"|format(match.selection.confidence) }}
+              {% endif %}
+            </p>
+            {% if match.selection.reasoning_summary %}
+              <p>{{ match.selection.reasoning_summary }}</p>
+            {% endif %}
+            {% if match.selection.retry_queries %}
+              <p class="meta">Suggested retry queries: {{ match.selection.retry_queries|join(", ") }}</p>
+            {% endif %}
+          {% endif %}
+
           <div class="label">Selected dataset</div>
           {% if match.selected %}
             <p>
@@ -120,17 +140,6 @@
               · n={{ match.selected.sample_size or "NA" }}
               · score={{ "%.2f"|format(match.selected.score) }}
             </p>
-            {% if match.selection %}
-              <p class="meta">
-                {{ match.selection.match_status }} via {{ match.selection.selection_method }}
-                {% if match.selection.confidence is not none %}
-                  · confidence={{ "%.2f"|format(match.selection.confidence) }}
-                {% endif %}
-              </p>
-              {% if match.selection.reasoning_summary %}
-                <p>{{ match.selection.reasoning_summary }}</p>
-              {% endif %}
-            {% endif %}
           {% else %}
             <p class="empty">No selected dataset.</p>
           {% endif %}
@@ -172,7 +181,6 @@
     <div class="metrics-grid compact-grid">
       <div class="metric"><span>Instruments</span><strong>{{ mr_result.exposure_instrument_count }}</strong></div>
       <div class="metric"><span>Outcome Associations</span><strong>{{ mr_result.outcome_association_count }}</strong></div>
-      <div class="metric"><span>Retained SNPs</span><strong>{{ mr_result.harmonized_retained_count }}</strong></div>
       <div class="metric"><span>Removed SNPs</span><strong>{{ mr_result.harmonized_removed_count }}</strong></div>
     </div>
     {% if mr_result.removed_reasons %}
@@ -193,6 +201,10 @@
         </tbody>
       </table>
     {% endif %}
+    <div class="metric retained-snp-summary">
+      <span>Retained SNPs</span>
+      <strong>{{ mr_result.harmonized_retained_count }}</strong>
+    </div>
   </section>
 
   <section>
@@ -231,4 +243,24 @@
     {% endif %}
   </section>
 {% endif %}
+
+<script>
+  (function () {
+    var form = document.getElementById("mr-analysis-form");
+    if (!form) {
+      return;
+    }
+    form.addEventListener("submit", function () {
+      var runningNotice = document.getElementById("mr-analysis-running");
+      var submitButton = document.getElementById("mr-analysis-submit");
+      if (runningNotice) {
+        runningNotice.hidden = false;
+      }
+      if (submitButton) {
+        submitButton.textContent = submitButton.dataset.runningText || "Running...";
+        submitButton.disabled = true;
+      }
+    });
+  }());
+</script>
 {% endblock %}

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from pathlib import Path
 
 import httpx
 
+from mr_analysis import GWASDataset, initialize_mr_schema, upsert_gwas_dataset
 import webui.services as webui_services
 from webui.app import create_app
 from webui.services import dashboard_data, database_page_data
@@ -68,6 +70,78 @@ def test_webui_primary_pages_render(tmp_path):
     asyncio.run(request_pages())
 
 
+def test_webui_mr_analysis_form_keeps_advanced_fields_blank(tmp_path):
+    _write_config(tmp_path)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get("/mr-analysis")
+            assert response.status_code == 200
+            assert 'name="exposure_normalized_name"' not in response.text
+            assert 'name="outcome_normalized_name"' not in response.text
+            assert 'placeholder="EUR"' not in response.text
+            assert (
+                'name="max_candidates" min="0" max="100" value="20"'
+                not in response.text
+            )
+            assert 'name="population" value="ALL"' in response.text
+            assert 'list="gwas-population-options"' in response.text
+            assert '<option value="ALL"></option>' in response.text
+            assert '<details class="advanced-options">' in response.text
+            assert "Evidence context" in response.text
+            assert 'id="mr-analysis-form"' in response.text
+            assert 'id="mr-analysis-running"' in response.text
+            assert "Running MR analysis..." in response.text
+            assert 'data-running-text="Running..."' in response.text
+
+    asyncio.run(request_page())
+
+
+def test_webui_mr_analysis_population_options_use_local_gwas_datasets(tmp_path):
+    database_path = _write_config(tmp_path)
+    database_path.parent.mkdir(parents=True)
+    connection = sqlite3.connect(database_path)
+    initialize_mr_schema(connection)
+    upsert_gwas_dataset(
+        connection,
+        GWASDataset(
+            provider="opengwas",
+            provider_dataset_id="ieu-a-2",
+            trait_name="Body mass index",
+            population="European",
+            sample_size=200000,
+        ),
+    )
+    upsert_gwas_dataset(
+        connection,
+        GWASDataset(
+            provider="opengwas",
+            provider_dataset_id="bbj-a-57",
+            trait_name="Uric acid",
+            population="East Asian",
+            sample_size=109029,
+        ),
+    )
+    connection.close()
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get("/mr-analysis")
+            assert response.status_code == 200
+            assert '<option value="East Asian"></option>' in response.text
+            assert '<option value="European"></option>' in response.text
+
+    asyncio.run(request_page())
+
+
 def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
     _write_config(tmp_path)
     app = create_app(project_root=tmp_path, start_datasette=False)
@@ -76,6 +150,7 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
         assert project_root == tmp_path
         assert kwargs["exposure_text"] == "body mass index"
         assert kwargs["outcome_text"] == "uric acid dysregulation"
+        assert kwargs["max_candidates"] is None
         return {
             "status": "completed",
             "failure_reason": None,
@@ -91,8 +166,8 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
             "exposure_instrument_count": 2,
             "outcome_association_count": 2,
             "harmonized_retained_count": 2,
-            "harmonized_removed_count": 0,
-            "removed_reasons": {},
+            "harmonized_removed_count": 1,
+            "removed_reasons": {"palindromic": 1},
             "mr_results": [
                 {
                     "method_name": "IVW",
@@ -121,8 +196,6 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
                 data={
                     "exposure_text": "body mass index",
                     "outcome_text": "uric acid dysregulation",
-                    "outcome_normalized_name": "serum urate",
-                    "max_candidates": "20",
                     "use_cache": "on",
                     "run_methods": "on",
                 },
@@ -131,6 +204,9 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
             assert "ieu-b-40" in response.text
             assert "ieu-b-5137" in response.text
             assert "IVW" in response.text
+            assert response.text.index("Removed reason") < response.text.index(
+                "Retained SNPs"
+            )
 
     asyncio.run(submit_form())
 

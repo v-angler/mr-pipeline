@@ -160,6 +160,12 @@ entity "gwas_datasets" as gwas_datasets {
   UNIQUE(provider, provider_dataset_id)
 }
 
+note right of gwas_datasets
+  population stores provider dataset metadata.
+  WebUI uses known values as suggestions.
+  ALL is a UI preference and is not stored.
+end note
+
 entity "mr_runs" as mr_runs {
   * id : INTEGER <<PK>>
   --
