@@ -34,6 +34,7 @@ package "Literature Mining and Hypothesis Generation" {
 
 package "MR Analysis" {
   component "GWAS Trait Matching\nmap normalized entities\nto GWAS traits" as TraitMatching
+  component "Dataset Pair Planning\nexecution strategy\nfor accepted GWAS pairs" as PairPlanning
   component "MR Data Preparation\ninstrument selection,\nharmonization, QC" as MRPreparation
   component "MR Methods\nIVW, MR-Egger,\nweighted median, MR-PRESSO" as MRMethods
   component "Result Interpretation\ncausal evidence,\nsensitivity checks" as Interpretation
@@ -53,7 +54,8 @@ LiteratureRetrieval -[hidden]down- Extraction
 Extraction -[hidden]down- Normalization
 Normalization -[hidden]down- AIReview
 AIReview -[hidden]right- TraitMatching
-TraitMatching -[hidden]down- MRPreparation
+TraitMatching -[hidden]down- PairPlanning
+PairPlanning -[hidden]down- MRPreparation
 MRPreparation -[hidden]down- MRMethods
 MRMethods -[hidden]down- Interpretation
 Interpretation -[hidden]right- WebResults
@@ -81,14 +83,16 @@ Extraction --> SQLite : reads sections\nstores relations and evidence
 Normalization --> SQLite : reads entities\nstores normalized terms
 AIReview --> Normalization : reranks grounding\nand flags uncertainty
 AIReview --> Extraction : checks relation evidence\nand effect sign
-AIReview --> TraitMatching : reviews GWAS dataset\nselection candidates
+AIReview --> TraitMatching : reviews accepted\nGWAS datasets
+AIReview --> PairPlanning : chooses best-match\npair strategy
 AIReview --> Interpretation : reviews MR result\ninterpretation
 Normalization --> RunMetadata : records runs
 RunMetadata --> SQLite : persists
 
 Normalization --> TraitMatching : provides normalized\ncandidate entities
 TraitMatching --> GWASSources : searches trait datasets
-TraitMatching --> MRPreparation : candidate traits
+TraitMatching --> PairPlanning : accepted datasets
+PairPlanning --> MRPreparation : planned dataset pairs
 MRPreparation --> GWASSources : retrieves summary data
 MRPreparation --> MRMethods : harmonized inputs
 MRMethods --> Interpretation : estimates and diagnostics

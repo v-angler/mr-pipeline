@@ -196,6 +196,13 @@ entity "mr_gwas_dataset_selections" as mr_gwas_dataset_selections {
   UNIQUE(mr_run_id, role)
 }
 
+note right of mr_gwas_dataset_selections
+  One mr_run represents one exposure/outcome
+  GWAS dataset pair. Accepted candidate sets
+  are reviewed first; an execution strategy
+  decides which pairs become MR runs.
+end note
+
 entity "mr_instruments" as mr_instruments {
   * id : INTEGER <<PK>>
   --
@@ -260,8 +267,8 @@ extracted_entities ||--o{ exposure_outcome_relations : outcome
 exposure_outcome_relations ||--o{ relation_evidence : supported_by
 literature_sections ||--o{ relation_evidence : source
 exposure_outcome_relations ||--o{ mr_runs : analyzed_by
-mr_runs ||--o{ mr_gwas_dataset_selections : selects
-gwas_datasets ||--o{ mr_gwas_dataset_selections : selected_as
+mr_runs ||--o{ mr_gwas_dataset_selections : uses_pair_member
+gwas_datasets ||--o{ mr_gwas_dataset_selections : used_in_pair
 entity_normalizations |o--o{ mr_gwas_dataset_selections : matched_from
 mr_runs ||--o{ mr_instruments : uses
 mr_runs ||--o{ mr_harmonized_snps : harmonizes

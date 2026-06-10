@@ -20,14 +20,15 @@ package "Shared AI Layer\nsrc/ai" {
   component "Provider-Neutral Interface\nAIClient.generate" as Interface
   component "Structured Models\nAIRequest / AIResponse" as Models
   component "Prompt Templates\nstable cached prefixes\nand task payloads" as Prompts
-  component "Disabled Client\nsafe default" as Disabled
-  component "Provider Client\nDeepSeek / local model\nfuture implementation" as Provider
+  component "Disabled / Missing-Key Client\nsafe fallback" as Disabled
+  component "OpenAI-Compatible Client\nDeepSeek provider" as Provider
 }
 
 package "Pipeline Modules" {
   component "Exposure-Outcome Extraction\nAI-assisted relation extraction" as Extraction
   component "Entity Normalization\nAI reranking of Gilda candidates" as Normalization
-  component "MR Trait Matching\nAI-assisted GWAS dataset selection" as TraitMatching
+  component "MR Trait Matching\nAI-accepted GWAS datasets" as TraitMatching
+  component "MR Pair Selection\nAI best-match pair strategy" as PairSelection
 }
 
 database "SQLite\nfuture AI call logs" as SQLite
@@ -36,8 +37,8 @@ cloud "External AI Provider\nor local model runtime" as ExternalProvider
 User --> AIConfig : sets local config
 AIConfig --> Factory : provider, model,\ntimeout, retries
 AIConfig --> Prompts : task prompt versions\nand templates
-Factory --> Disabled : returns when disabled
-Factory --> Provider : returns when enabled\nand implemented
+Factory --> Disabled : returns when disabled\nor missing credentials
+Factory --> Provider : returns when enabled\nand configured
 Provider ..|> Interface
 Disabled ..|> Interface
 Prompts --> Models : builds AIRequest
@@ -46,6 +47,7 @@ Models --> Interface : request / response payloads
 Extraction --> Interface : structured extraction tasks
 Normalization --> Interface : grounding review tasks
 TraitMatching --> Interface : trait matching tasks
+PairSelection --> Interface : dataset-pair\nselection tasks
 
 Provider --> ExternalProvider : model request
 Interface --> SQLite : optional call metadata\nand outputs

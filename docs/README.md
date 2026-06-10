@@ -11,6 +11,8 @@ MR pipeline.
   conventions.
 - `mr_analysis_environment.md`: Python-first MR analysis environment notes for
   OpenGWAS access and Genal setup.
+- `mr_analysis_design.md`: MR trait matching, dataset-pair planning, and pair
+  execution strategy notes.
 - `ai_review_todo.md`: planned AI-only review checks for normalization,
   relation extraction, GWAS trait matching, and MR results.
 - `../tests/notebooks/exposure_outcome_extraction.example.ipynb`: smoke-test notebook for
@@ -30,7 +32,7 @@ MR pipeline.
   exposure/outcome extraction.
 - `uml/exposure_outcome_component.puml`: planned component diagram for Stage 2
   exposure/outcome extraction.
-- `uml/mr_analysis_activity.puml`: activity diagram for converting selected
+- `uml/mr_analysis_activity.puml`: activity diagram for converting accepted
   exposure-outcome relations into Genal-based MR analyses.
 - `uml/webui_component.puml`: component diagram for the local FastAPI/Jinja2/HTMX
   pipeline workbench.

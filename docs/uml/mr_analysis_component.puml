@@ -26,8 +26,8 @@ package "Local Storage" {
 }
 
 package "src/mr_analysis" as MRAnalysis {
-  component "workflow.py\nrun_mr_analysis()\norchestrates one relation" as Workflow <<implemented>>
-  component "trait_matching.py\ngenerate queries\nselect GWAS datasets" as TraitMatching <<implemented>>
+  component "workflow.py\nrun_mr_analysis()\norchestrates relation,\nstrategies, and pairs" as Workflow <<implemented>>
+  component "trait_matching.py\ngenerate queries\nrank GWAS candidates" as TraitMatching <<implemented>>
   component "trait_reviewer.py\nAI review of ranked\nGWAS trait candidates" as TraitReviewer <<implemented>>
   component "opengwas.py\nOpenGWAS client\nand response cache" as OpenGWASClient <<implemented>>
   component "preparation.py\nselect instruments,\nclump, fetch outcome,\nharmonize SNPs" as Preparation <<implemented>>
@@ -48,19 +48,20 @@ SQLite -[hidden]down- Cache
 
 RuntimeContext --> Workflow : starts analysis
 Workflow --> RuntimeContext : loads relation,\nevidence, config,\nand shared services
-Workflow --> TraitMatching : maps entities to GWAS traits
+Workflow --> TraitMatching : maps entities to\naccepted GWAS datasets
+Workflow --> Workflow : applies dataset-pair\nexecution strategy
 Workflow --> Preparation : prepares MR inputs
 Workflow --> Methods : runs estimates
 Workflow --> Database : persists run status
 Workflow --> Models : returns result summary
 
-TraitMatching --> RuntimeContext : optional AI\ntrait selection
+TraitMatching --> RuntimeContext : optional AI\ntrait review
 TraitMatching --> OpenGWASClient : searches candidates
-TraitMatching --> Models : creates selections
+TraitMatching --> Models : creates candidates\nand accepted sets
 
 TraitReviewer --> RuntimeContext : uses shared AI client\nwhen configured
-TraitReviewer --> TraitMatching : returns selected,\nuncertain, or no-match status
-TraitReviewer --> Models : creates reviewed selections
+TraitReviewer --> TraitMatching : returns accepted,\nuncertain, or no-match status
+TraitReviewer --> Models : creates reviewed\ncandidate sets
 
 OpenGWASClient --> OpenGWAS : requests when cache misses
 OpenGWASClient --> Cache : reads / writes API responses

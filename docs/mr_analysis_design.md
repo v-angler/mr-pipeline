@@ -1,0 +1,48 @@
+# MR Analysis Design Notes
+
+## Analysis Levels
+
+MR analysis has three separate levels in this project:
+
+1. Trait matching maps extracted exposure/outcome entities to accepted GWAS
+   datasets.
+2. MR run planning combines accepted exposure datasets and accepted outcome
+   datasets into dataset pairs.
+3. MR execution selects SNP instruments from one exposure GWAS dataset, fetches
+   those SNP associations from one outcome GWAS dataset, harmonizes alleles, and
+   runs configured MR methods.
+
+Accepted GWAS datasets are not the same as SNP instruments. A dataset pair is
+the unit for one MR run; SNPs are the instruments used inside that run.
+
+## Dataset Pair Strategies
+
+After AI trait review returns accepted exposure and outcome datasets, the
+workflow builds exposure x outcome dataset pairs. The pair execution strategy
+decides which pairs become MR runs.
+
+Planned strategies:
+
+- `ai_best_match`: default strategy. Ask AI to choose the best dataset pair from
+  accepted candidates using trait fit, ancestry/population compatibility,
+  sample size, metadata completeness, and MR suitability.
+- `top_ranked_pair`: choose the highest-ranked exposure dataset and highest-ranked
+  outcome dataset using deterministic scores.
+- `all_accepted_pairs`: run every accepted exposure/outcome dataset pair.
+- `same_population_pairs`: run accepted pairs whose provider population labels
+  are compatible, leaving mismatched ancestry pairs for separate analysis.
+
+The AI trait reviewer should not invent GWAS identifiers and should not choose a
+dataset outside the accepted candidate lists. When the strategy is
+`ai_best_match`, AI selects which accepted pair to run first; it does not change
+which individual GWAS datasets were accepted during trait matching.
+
+## Persistence
+
+One `mr_run` represents one exposure/outcome GWAS dataset pair. The
+`mr_gwas_dataset_selections` table stores the two dataset members used by that
+run, one exposure row and one outcome row.
+
+Accepted candidate sets can initially be stored in run configuration or review
+metadata. A dedicated table for accepted candidate sets can be added later if
+batch planning and reruns need first-class persistence.

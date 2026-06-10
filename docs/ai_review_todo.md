@@ -12,7 +12,7 @@ compared across methods.
   and evidence span are supported by the source text.
 - GWAS trait matching: choose the most suitable GWAS dataset for each normalized
   exposure or outcome, or return no match when candidates are unsuitable.
-- MR results: summarize whether the selected datasets, instrument count,
+- MR results: summarize whether the accepted datasets, instrument count,
   harmonization output, method estimates, and diagnostics support a usable MR
   interpretation.
 
