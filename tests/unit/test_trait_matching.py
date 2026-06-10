@@ -130,6 +130,27 @@ def test_score_gwas_trait_candidate_uses_population_and_sample_size():
     assert "sample size available" in candidate.reasons
 
 
+def test_score_gwas_trait_candidate_uses_configured_weights():
+    target = TraitMatchTarget(role="outcome", entity_text="serum urate")
+
+    candidate = score_gwas_trait_candidate(
+        target,
+        _dataset("ieu-b-5137", "Serum urate", 440466, population="European"),
+        query="serum urate",
+        population="EUR",
+        scoring_config={
+            "exact_match": 50.0,
+            "candidate_threshold": 70.0,
+            "population_match_bonus": 10.0,
+            "sample_size_bonus_max": 1.0,
+            "sample_size_bonus_divisor": 100000.0,
+        },
+    )
+
+    assert candidate.score == 61.0
+    assert candidate.match_status == "weak_candidate"
+
+
 def test_select_gwas_trait_candidate_uses_ai_selection_when_available():
     target = TraitMatchTarget(
         role="outcome",

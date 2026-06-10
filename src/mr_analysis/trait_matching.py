@@ -10,6 +10,15 @@ from ai.clients import AIClient
 
 from .models import GWASDataset, GWASSelectionRole
 
+DEFAULT_TRAIT_SCORING = {
+    "exact_match": 100.0,
+    "substring_match": 80.0,
+    "candidate_threshold": 50.0,
+    "population_match_bonus": 5.0,
+    "sample_size_bonus_max": 5.0,
+    "sample_size_bonus_divisor": 100000.0,
+}
+
 
 class TraitSearchClient(Protocol):
     """Minimal OpenGWAS-compatible client used by trait matching."""
@@ -86,9 +95,11 @@ def find_gwas_trait_candidates(
     max_results_per_query: int | None = None,
     population: str | None = None,
     use_cache: bool = True,
+    config: dict[str, Any] | None = None,
 ) -> list[GWASTraitCandidate]:
     """Search, merge, and rank GWAS dataset candidates for one trait target."""
     max_results = max_results_per_query or max_candidates or 20
+    scoring_config = _trait_scoring_config(config)
     candidates_by_dataset_id: dict[str, GWASTraitCandidate] = {}
 
     for query in generate_trait_queries(target):
@@ -104,6 +115,7 @@ def find_gwas_trait_candidates(
                 dataset,
                 query=query,
                 population=population,
+                scoring_config=scoring_config,
             )
             current = candidates_by_dataset_id.get(dataset.provider_dataset_id)
             if current is None or _candidate_sort_key(candidate) > _candidate_sort_key(
@@ -167,8 +179,10 @@ def score_gwas_trait_candidate(
     *,
     query: str,
     population: str | None = None,
+    scoring_config: dict[str, Any] | None = None,
 ) -> GWASTraitCandidate:
     """Score one GWAS dataset against a target trait using text and metadata only."""
+    scoring = _trait_scoring_config(scoring_config)
     score = 0.0
     reasons = []
     target_terms = [
@@ -181,10 +195,10 @@ def score_gwas_trait_candidate(
         if not term_text or not trait_text:
             continue
         if term_text == trait_text:
-            score = max(score, 100.0)
+            score = max(score, scoring["exact_match"])
             reasons.append(f"exact trait match: {term}")
         elif term_text in trait_text or trait_text in term_text:
-            score = max(score, 80.0)
+            score = max(score, scoring["substring_match"])
             reasons.append(f"substring trait match: {term}")
         else:
             overlap_score = _token_overlap_score(term_text, trait_text)
@@ -193,14 +207,19 @@ def score_gwas_trait_candidate(
                 reasons.append(f"token overlap: {term}")
 
     if population and _population_matches(population, dataset.population):
-        score += 5.0
+        score += scoring["population_match_bonus"]
         reasons.append(f"population match: {population}")
 
     if dataset.sample_size:
-        score += min(5.0, dataset.sample_size / 100000)
+        score += min(
+            scoring["sample_size_bonus_max"],
+            dataset.sample_size / scoring["sample_size_bonus_divisor"],
+        )
         reasons.append("sample size available")
 
-    match_status = "candidate" if score >= 50 else "weak_candidate"
+    match_status = (
+        "candidate" if score >= scoring["candidate_threshold"] else "weak_candidate"
+    )
     return GWASTraitCandidate(
         dataset=dataset,
         query=query,
@@ -226,6 +245,26 @@ def _trait_query_variants(query: str) -> list[str]:
         variants.extend(["urate", "uric acid"])
 
     return variants
+
+
+def _trait_scoring_config(config: dict[str, Any] | None) -> dict[str, float]:
+    if config is not None and "gwas" in config:
+        raw_config = (
+            config.get("gwas", {}).get("trait_search", {}).get("scoring", {})
+        )
+    else:
+        raw_config = config or {}
+
+    scoring = dict(DEFAULT_TRAIT_SCORING)
+    for key in scoring:
+        if key in raw_config and raw_config[key] is not None:
+            scoring[key] = float(raw_config[key])
+
+    if scoring["sample_size_bonus_divisor"] <= 0:
+        scoring["sample_size_bonus_divisor"] = (
+            DEFAULT_TRAIT_SCORING["sample_size_bonus_divisor"]
+        )
+    return scoring
 
 
 def _candidate_sort_key(candidate: GWASTraitCandidate) -> tuple[float, int, str]:

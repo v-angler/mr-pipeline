@@ -35,9 +35,19 @@ Planned strategies:
   are compatible, leaving mismatched ancestry pairs for separate analysis.
 
 The AI trait reviewer should not invent GWAS identifiers and should not choose a
-dataset outside the accepted candidate lists. When the strategy is
-`ai_best_match`, AI selects which accepted pair to run first; it does not change
-which individual GWAS datasets were accepted during trait matching.
+preferred dataset outside the accepted candidate lists. It should return both an
+accepted/rejected summary and a separate short reason for the preferred dataset.
+When full dataset-pair planning is implemented, `ai_best_match` should choose
+which accepted pair or pairs to run first; it should not change which individual
+GWAS datasets were accepted during trait matching.
+
+## Trait Candidate Scores
+
+The `Score` shown for top GWAS trait candidates is a local ranking score, not an
+OpenGWAS score and not an MR estimate. The scoring structure stays in code, but
+the numeric weights live under `gwas.trait_search.scoring` in `config/default.yml`
+so they can be tuned without changing Python code. AI review still makes the
+semantic accept/reject and preferred-dataset decision after rule-based ranking.
 
 ## Persistence
 

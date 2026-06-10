@@ -194,6 +194,7 @@ def _match_trait(
         max_results_per_query=max_results_per_query,
         population=population,
         use_cache=use_cache,
+        config=config,
     )
     return MRWorkflowTraitMatch(
         target=target,
