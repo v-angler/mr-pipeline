@@ -226,3 +226,6 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Requirements files while conda environment is updating
+*.requirements.txt
