@@ -247,7 +247,7 @@ async def mr_analysis_form(
     return _render_mr_analysis(request, {"message": message, "error": error})
 
 
-@router.post("/mr-analysis", response_class=HTMLResponse)
+@router.post("/mr-analysis/run", response_class=HTMLResponse)
 async def mr_analysis_submit(
     request: Request,
     exposure_text: str = Form(...),
@@ -255,6 +255,7 @@ async def mr_analysis_submit(
     exposure_normalized_name: str = Form(""),
     outcome_normalized_name: str = Form(""),
     evidence_text: str = Form(""),
+    dataset_pair_strategy: str = Form("ai_best_match"),
     population: str = Form(""),
     max_candidates: str = Form(""),
     max_results_per_query: str = Form(""),
@@ -268,6 +269,7 @@ async def mr_analysis_submit(
         "exposure_normalized_name": exposure_normalized_name,
         "outcome_normalized_name": outcome_normalized_name,
         "evidence_text": evidence_text,
+        "dataset_pair_strategy": dataset_pair_strategy,
         "population": population,
         "max_candidates": max_candidates,
         "max_results_per_query": max_results_per_query,
@@ -282,6 +284,7 @@ async def mr_analysis_submit(
             exposure_normalized_name=exposure_normalized_name,
             outcome_normalized_name=outcome_normalized_name,
             evidence_text=evidence_text,
+            dataset_pair_strategy=dataset_pair_strategy,
             population=population,
             max_candidates=_optional_int_form(max_candidates),
             max_results_per_query=_optional_int_form(max_results_per_query),
@@ -410,12 +413,17 @@ def _render_mr_analysis(
     request: Request, extra: dict[str, Any] | None = None
 ) -> HTMLResponse:
     root = _project_root(request)
+    runtime_config = services.load_runtime_config(root)
     context = {
         "exposure_text": "",
         "outcome_text": "",
         "exposure_normalized_name": "",
         "outcome_normalized_name": "",
         "evidence_text": "",
+        "dataset_pair_strategy": runtime_config.get("mr", {}).get(
+            "dataset_pair_strategy", "ai_best_match"
+        ),
+        "dataset_pair_strategy_options": services.MR_DATASET_PAIR_STRATEGY_OPTIONS,
         "population": "ALL",
         "population_options": services.list_gwas_population_options(root),
         "max_candidates": "",

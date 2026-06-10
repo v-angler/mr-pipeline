@@ -24,6 +24,16 @@ from storage.database import connect_database
 from storage.literature import initialize_literature_schema
 
 DEFAULT_DATASETTE_URL = "http://127.0.0.1:8001"
+MR_DATASET_PAIR_STRATEGIES = {
+    "ai_best_match",
+    "top_ranked_pair",
+    "all_accepted_pairs",
+    "same_population_pairs",
+}
+MR_DATASET_PAIR_STRATEGY_OPTIONS = [
+    ("ai_best_match", "AI best match"),
+    ("top_ranked_pair", "Top ranked pair"),
+]
 
 
 def load_runtime_config(project_root: Path) -> dict[str, Any]:
@@ -327,6 +337,7 @@ def run_mr_analysis_from_form(
     exposure_normalized_name: str = "",
     outcome_normalized_name: str = "",
     evidence_text: str = "",
+    dataset_pair_strategy: str = "ai_best_match",
     population: str = "",
     max_candidates: int | None = None,
     max_results_per_query: int | None = None,
@@ -337,6 +348,12 @@ def run_mr_analysis_from_form(
     config = copy.deepcopy(load_runtime_config(project_root))
     gwas_config = config.get("gwas", {})
     trait_search_config = gwas_config.get("trait_search", {})
+    resolved_dataset_pair_strategy = _resolve_dataset_pair_strategy(
+        dataset_pair_strategy,
+        config,
+    )
+    mr_config = config.setdefault("mr", {})
+    mr_config["dataset_pair_strategy"] = resolved_dataset_pair_strategy
     resolved_population = _resolve_population_preference(population)
     resolved_max_candidates = _resolve_candidate_limit(
         max_candidates,
@@ -356,9 +373,12 @@ def run_mr_analysis_from_form(
         evidence_text=evidence_text.strip() or None,
     )
     client = OpenGWASClient.from_config(config, project_root)
-    ai_client = (
-        create_ai_client(config) if config.get("ai", {}).get("enabled") else None
-    )
+    ai_client = None
+    if (
+        resolved_dataset_pair_strategy == "ai_best_match"
+        and config.get("ai", {}).get("enabled")
+    ):
+        ai_client = create_ai_client(config)
     result = run_mr_analysis(
         exposure=exposure,
         outcome=outcome,
@@ -782,6 +802,9 @@ def _mr_workflow_summary(result, allowance_headers: dict[str, str]) -> dict[str,
         "failure_reason": result.failure_reason,
         "failure_message": result.failure_message,
         "mr_run_id": result.mr_run_id,
+        "dataset_pair_strategy": result.config.get("mr", {}).get(
+            "dataset_pair_strategy"
+        ),
         "allowance_headers": dict(allowance_headers),
         "exposure": _trait_match_summary(result.exposure),
         "outcome": _trait_match_summary(result.outcome),
@@ -875,6 +898,19 @@ def _resolve_population_preference(population: str) -> str | None:
     if not value or value.casefold() == "all":
         return None
     return value
+
+
+def _resolve_dataset_pair_strategy(
+    dataset_pair_strategy: str,
+    config: dict[str, Any],
+) -> str:
+    value = dataset_pair_strategy.strip()
+    if value in MR_DATASET_PAIR_STRATEGIES:
+        return value
+    configured = str(config.get("mr", {}).get("dataset_pair_strategy", "")).strip()
+    if configured in MR_DATASET_PAIR_STRATEGIES:
+        return configured
+    return "ai_best_match"
 
 
 def _read_optional_yaml(path: Path) -> dict[str, Any]:

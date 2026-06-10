@@ -97,6 +97,12 @@ def test_webui_mr_analysis_form_keeps_advanced_fields_blank(tmp_path):
             assert 'id="mr-analysis-running"' in response.text
             assert "Running MR analysis..." in response.text
             assert 'data-running-text="Running..."' in response.text
+            assert 'action="/mr-analysis/run"' in response.text
+            assert 'name="dataset_pair_strategy"' in response.text
+            assert '<option value="ai_best_match" selected>AI best match</option>' in (
+                response.text
+            )
+            assert 'value="top_ranked_pair"' in response.text
 
     asyncio.run(request_page())
 
@@ -150,12 +156,14 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
         assert project_root == tmp_path
         assert kwargs["exposure_text"] == "body mass index"
         assert kwargs["outcome_text"] == "uric acid dysregulation"
+        assert kwargs["dataset_pair_strategy"] == "ai_best_match"
         assert kwargs["max_candidates"] is None
         return {
             "status": "completed",
             "failure_reason": None,
             "failure_message": None,
             "mr_run_id": None,
+            "dataset_pair_strategy": "ai_best_match",
             "allowance_headers": {},
             "exposure": _fake_trait_match(
                 "body mass index", "ieu-b-40", "Body mass index"
@@ -192,10 +200,11 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
             transport=transport, base_url="http://testserver"
         ) as client:
             response = await client.post(
-                "/mr-analysis",
+                "/mr-analysis/run",
                 data={
                     "exposure_text": "body mass index",
                     "outcome_text": "uric acid dysregulation",
+                    "dataset_pair_strategy": "ai_best_match",
                     "use_cache": "on",
                     "run_methods": "on",
                 },
@@ -204,6 +213,7 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
             assert "ieu-b-40" in response.text
             assert "ieu-b-5137" in response.text
             assert "IVW" in response.text
+            assert "Dataset pair strategy: ai_best_match" in response.text
             assert response.text.index("Removed reason") < response.text.index(
                 "Retained SNPs"
             )

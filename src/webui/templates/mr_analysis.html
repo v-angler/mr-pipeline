@@ -10,7 +10,7 @@
 </section>
 
 <section>
-  <form id="mr-analysis-form" class="tool-form" method="post" action="/mr-analysis">
+  <form id="mr-analysis-form" class="tool-form" method="post" action="/mr-analysis/run">
     <div class="form-row">
       <label>
         Exposure
@@ -30,6 +30,14 @@
           <textarea name="evidence_text" rows="5">{{ evidence_text }}</textarea>
         </label>
         <div class="form-row">
+          <label>
+            Dataset pair strategy
+            <select name="dataset_pair_strategy">
+              {% for value, label in dataset_pair_strategy_options %}
+                <option value="{{ value }}" {% if dataset_pair_strategy == value %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
           <label>
             Population preference
             <input type="text" name="population" value="{{ population }}" list="gwas-population-options">
@@ -73,6 +81,9 @@
       <h2>Workflow Status</h2>
       <span class="status-pill compact">{{ mr_result.status }}</span>
     </div>
+    {% if mr_result.dataset_pair_strategy %}
+      <p class="meta">Dataset pair strategy: {{ mr_result.dataset_pair_strategy }}</p>
+    {% endif %}
     {% if mr_result.failure_reason %}
       <div class="notice error">
         {{ mr_result.failure_reason }}{% if mr_result.failure_message %}: {{ mr_result.failure_message }}{% endif %}
