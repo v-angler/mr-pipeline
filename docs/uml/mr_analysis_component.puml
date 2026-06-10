@@ -28,6 +28,7 @@ package "Local Storage" {
 package "src/mr_analysis" as MRAnalysis {
   component "workflow.py\nrun_mr_analysis()\norchestrates one relation" as Workflow <<implemented>>
   component "trait_matching.py\ngenerate queries\nselect GWAS datasets" as TraitMatching <<implemented>>
+  component "trait_reviewer.py\nAI review of ranked\nGWAS trait candidates" as TraitReviewer <<implemented>>
   component "opengwas.py\nOpenGWAS client\nand response cache" as OpenGWASClient <<implemented>>
   component "preparation.py\nselect instruments,\nclump, fetch outcome,\nharmonize SNPs" as Preparation <<implemented>>
   component "methods.py\nrun MR methods\nand diagnostics" as Methods <<implemented>>
@@ -37,7 +38,8 @@ package "src/mr_analysis" as MRAnalysis {
 
 RuntimeContext -[hidden]right- Workflow
 Workflow -[hidden]down- TraitMatching
-TraitMatching -[hidden]down- OpenGWASClient
+TraitMatching -[hidden]down- TraitReviewer
+TraitReviewer -[hidden]down- OpenGWASClient
 OpenGWASClient -[hidden]down- Preparation
 Preparation -[hidden]down- Methods
 Methods -[hidden]down- Database
@@ -54,8 +56,11 @@ Workflow --> Models : returns result summary
 
 TraitMatching --> RuntimeContext : optional AI\ntrait selection
 TraitMatching --> OpenGWASClient : searches candidates
-TraitMatching --> Database : stores selected datasets
 TraitMatching --> Models : creates selections
+
+TraitReviewer --> RuntimeContext : uses shared AI client\nwhen configured
+TraitReviewer --> TraitMatching : returns selected,\nuncertain, or no-match status
+TraitReviewer --> Models : creates reviewed selections
 
 OpenGWASClient --> OpenGWAS : requests when cache misses
 OpenGWASClient --> Cache : reads / writes API responses

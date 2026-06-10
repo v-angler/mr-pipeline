@@ -23,11 +23,13 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from ai import create_ai_client  # noqa: E402
 from mr_analysis import OpenGWASClient, OpenGWASError  # noqa: E402
 from mr_analysis.trait_matching import (  # noqa: E402
     TraitMatchTarget,
     find_gwas_trait_candidates,
     generate_trait_queries,
+    select_gwas_trait_candidate,
 )
 from pipeline_config import load_config  # noqa: E402
 
@@ -66,6 +68,11 @@ def main() -> None:
         "--refresh-cache",
         action="store_true",
         help="Fetch OpenGWAS metadata even when cached data exists.",
+    )
+    parser.add_argument(
+        "--use-ai",
+        action="store_true",
+        help="Ask the configured AI trait reviewer to select among candidates.",
     )
     args = parser.parse_args()
 
@@ -140,6 +147,35 @@ def main() -> None:
         )
         if candidate.reasons:
             print(f"    reasons: {'; '.join(candidate.reasons)}")
+
+    if args.use_ai:
+        ai_client = create_ai_client(config)
+        selection = select_gwas_trait_candidate(
+            target,
+            candidates,
+            config=config,
+            ai_client=ai_client,
+        )
+        print("\nAI REVIEW")
+        print(
+            f"  status={selection.match_status} "
+            f"method={selection.selection_method} "
+            f"confidence={selection.confidence}"
+        )
+        if selection.candidate is not None:
+            dataset = selection.candidate.dataset
+            print(
+                f"  selected={dataset.provider_dataset_id} "
+                f"trait={dataset.trait_name}"
+            )
+        else:
+            print("  selected=none")
+        if selection.reasoning_summary:
+            print(f"  reasoning={selection.reasoning_summary}")
+        if selection.rejected_candidate_ids:
+            print("  rejected=" + ", ".join(selection.rejected_candidate_ids))
+        if selection.retry_queries:
+            print("  retry_queries=" + ", ".join(selection.retry_queries))
 
 
 if __name__ == "__main__":

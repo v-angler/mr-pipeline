@@ -69,6 +69,30 @@ def test_find_gwas_trait_candidates_merges_queries_by_dataset_id():
     assert candidates[0].query == "urate"
 
 
+def test_find_gwas_trait_candidates_allows_unlimited_merged_candidates():
+    target = TraitMatchTarget(role="outcome", entity_text="serum urate")
+    search_client = FakeTraitSearchClient(
+        {
+            "serum urate": [
+                _dataset("ieu-a-1", "Serum urate", 1000),
+                _dataset("ieu-a-2", "Urate", 2000),
+            ]
+        }
+    )
+
+    candidates = find_gwas_trait_candidates(
+        target,
+        search_client,
+        max_candidates=0,
+        population="EUR",
+    )
+
+    assert [candidate.dataset.provider_dataset_id for candidate in candidates] == [
+        "ieu-a-1",
+        "ieu-a-2",
+    ]
+
+
 def test_score_gwas_trait_candidate_marks_weak_text_overlap():
     target = TraitMatchTarget(
         role="exposure",

@@ -5,6 +5,7 @@ import sqlite3
 
 import pytest
 
+from ai.models import AIResponse
 from mr_analysis import (
     GWASDataset,
     GWASSNPAssociation,
@@ -98,6 +99,63 @@ def test_run_mr_analysis_can_persist_current_top_trait_matches():
     assert selection_rows[1][:2] == ("outcome", "selected")
     assert selection_rows[1][4] == "ieu-b-5137"
     assert json.loads(selection_rows[1][3])["selected_query"] == "urate"
+
+
+def test_run_mr_analysis_does_not_apply_default_population_to_trait_matching():
+    search_client = FakeTraitSearchClient(
+        {
+            "body mass index": [_dataset("ieu-a-2", "Body mass index", 200000)],
+            "standing height": [_dataset("ieu-a-89", "Standing height", 300000)],
+        }
+    )
+
+    result = run_mr_analysis(
+        exposure=TraitMatchTarget(role="exposure", entity_text="body mass index"),
+        outcome=TraitMatchTarget(role="outcome", entity_text="standing height"),
+        search_client=search_client,
+        config={"gwas": {"population": "EUR"}},
+    )
+
+    assert result.status == "trait_datasets_selected"
+    assert search_client.populations == [None, None]
+
+
+def test_run_mr_analysis_stops_when_ai_trait_match_is_uncertain():
+    search_client = FakeTraitSearchClient(
+        {
+            "body mass index": [_dataset("ieu-a-2", "Body mass index", 200000)],
+            "serum urate": [_dataset("ieu-b-5137", "Urate", 440466)],
+            "urate": [_dataset("ieu-b-5137", "Urate", 440466)],
+        }
+    )
+    ai_client = FakeAIClient(
+        {
+            "match_status": "uncertain",
+            "selected_gwas_id": "ieu-a-2",
+            "confidence": 0.52,
+            "reasoning_summary": "Candidate is plausible but not reliable enough.",
+            "retry_queries": ["body mass"],
+        }
+    )
+
+    result = run_mr_analysis(
+        exposure=TraitMatchTarget(role="exposure", entity_text="body mass index"),
+        outcome=TraitMatchTarget(
+            role="outcome",
+            entity_text="uric acid dysregulation",
+            normalized_name="serum urate",
+        ),
+        search_client=search_client,
+        ai_client=ai_client,
+        config=_ai_config(),
+        population="EUR",
+    )
+
+    assert result.status == "uncertain_trait_match"
+    assert result.exposure.selection is not None
+    assert result.exposure.selection.match_status == "uncertain"
+    assert result.exposure.selection.retry_queries == ["body mass"]
+    assert result.exposure.selected_candidate is None
 
 
 def test_run_mr_analysis_requires_connection_and_relation_id_when_persisting():
@@ -195,6 +253,7 @@ def test_run_mr_analysis_can_run_full_mr_estimation_stage():
 class FakeTraitSearchClient:
     def __init__(self, results_by_query):
         self.results_by_query = results_by_query
+        self.populations = []
 
     def search_traits(
         self,
@@ -204,6 +263,7 @@ class FakeTraitSearchClient:
         population=None,
         use_cache=True,
     ):
+        self.populations.append(population)
         return self.results_by_query.get(query, [])[:max_results]
 
 
@@ -220,6 +280,20 @@ class FakeAnalysisClient:
 
     def fetch_associations(self, variants, dataset_id, **kwargs):
         return self.associations
+
+
+class FakeAIClient:
+    def __init__(self, parsed_json):
+        self.parsed_json = parsed_json
+
+    def generate(self, request):
+        return AIResponse(
+            task_type=request.task_type,
+            content="",
+            parsed_json=self.parsed_json,
+            provider="fake",
+            model="fake",
+        )
 
 
 def _dataset(
@@ -256,3 +330,19 @@ def _association(
         standard_error=se,
         p_value=p,
     )
+
+
+def _ai_config():
+    return {
+        "ai": {
+            "tasks": {
+                "gwas_trait_matching": {
+                    "prompt": {
+                        "version": "gwas_trait_matching_v1",
+                        "system": "Task instructions.",
+                        "user_template": "PAYLOAD_JSON:\n{payload_json}",
+                    }
+                }
+            }
+        }
+    }

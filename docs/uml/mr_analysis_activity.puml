@@ -62,7 +62,7 @@ if (AI selected exposure and\noutcome GWAS datasets?) then (yes)
 else (no)
   if (AI returned uncertain\ntrait match?) then (yes)
     :Store uncertain trait-match\nstatus and AI reasoning;
-    :Queue for later review\nor improved candidate search;
+    :Stop for AI query refinement\nor improved candidate search;
     stop
   else (no match)
     :Store no suitable\nGWAS dataset status;

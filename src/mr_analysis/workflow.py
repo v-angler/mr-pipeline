@@ -55,9 +55,13 @@ class MRWorkflowTraitMatch:
 
     @property
     def selected_candidate(self) -> GWASTraitCandidate | None:
-        """Return the current best candidate, if one exists."""
+        """Return the candidate that is safe to use for MR, if one exists."""
         if self.selection is not None:
-            return self.selection.candidate
+            if self.selection.match_status == "selected":
+                return self.selection.candidate
+            if self.selection.selection_method == "score":
+                return self.selection.candidate
+            return None
         return self.candidates[0] if self.candidates else None
 
 
@@ -89,7 +93,7 @@ def run_mr_analysis(
     relation_id: int | None = None,
     connection: sqlite3.Connection | None = None,
     config: dict[str, Any] | None = None,
-    max_candidates: int = 20,
+    max_candidates: int | None = 20,
     max_results_per_query: int | None = None,
     population: str | None = None,
     use_cache: bool = True,
@@ -108,8 +112,6 @@ def run_mr_analysis(
         raise ValueError("relation_id is required when persist=True")
 
     runtime_config = dict(config or {})
-    if population is None:
-        population = runtime_config.get("gwas", {}).get("population")
 
     exposure_match = _match_trait(
         exposure,
@@ -132,11 +134,7 @@ def run_mr_analysis(
         ai_client=ai_client,
     )
 
-    status = (
-        "trait_datasets_selected"
-        if exposure_match.selected_candidate and outcome_match.selected_candidate
-        else "missing_trait_candidates"
-    )
+    status = _trait_matching_status(exposure_match, outcome_match)
     result = MRWorkflowResult(
         relation_id=relation_id,
         exposure=exposure_match,
@@ -182,7 +180,7 @@ def _match_trait(
     target: TraitMatchTarget,
     search_client: TraitSearchClient,
     *,
-    max_candidates: int,
+    max_candidates: int | None,
     max_results_per_query: int | None,
     population: str | None,
     use_cache: bool,
@@ -246,9 +244,33 @@ def _persist_selected_candidate(
                 "rejected_candidate_ids": (
                     selection.rejected_candidate_ids if selection else []
                 ),
+                "retry_queries": selection.retry_queries if selection else [],
             },
             ai_reasoning_summary=selection.reasoning_summary if selection else None,
         ),
+    )
+
+
+def _trait_matching_status(
+    exposure_match: MRWorkflowTraitMatch,
+    outcome_match: MRWorkflowTraitMatch,
+) -> str:
+    if exposure_match.selected_candidate and outcome_match.selected_candidate:
+        return "trait_datasets_selected"
+    if _has_uncertain_selection(exposure_match) or _has_uncertain_selection(
+        outcome_match
+    ):
+        return "uncertain_trait_match"
+    if exposure_match.candidates or outcome_match.candidates:
+        return "no_trait_match"
+    return "missing_trait_candidates"
+
+
+def _has_uncertain_selection(match: MRWorkflowTraitMatch) -> bool:
+    return (
+        match.selection is not None
+        and match.selection.selection_method == "ai"
+        and match.selection.match_status == "uncertain"
     )
 
 
@@ -291,7 +313,7 @@ def _run_mr_estimation_stage(
     clump_enabled = bool(clump_config.get("enabled", True))
     clump_r2 = float(clump_config.get("r2", 0.001))
     clump_kb = int(clump_config.get("kb", 5000))
-    population = population or "EUR"
+    population = population or config.get("gwas", {}).get("population") or "EUR"
 
     try:
         result.exposure_instruments = fetch_exposure_instruments(
@@ -427,7 +449,7 @@ def _mark_failed(
 def _mr_run_config(
     config: dict[str, Any],
     *,
-    max_candidates: int,
+    max_candidates: int | None,
     max_results_per_query: int | None,
     population: str | None,
     use_cache: bool,

@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import re
-import json
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ai.clients import AIClient
-from ai.prompts import build_ai_request
 
 from .models import GWASDataset, GWASSelectionRole
 
@@ -60,6 +58,7 @@ class GWASTraitSelection:
     confidence: float | None = None
     reasoning_summary: str | None = None
     rejected_candidate_ids: list[str] = field(default_factory=list)
+    retry_queries: list[str] = field(default_factory=list)
     selection_method: str = "score"
 
 
@@ -81,13 +80,13 @@ def find_gwas_trait_candidates(
     target: TraitMatchTarget,
     search_client: TraitSearchClient,
     *,
-    max_candidates: int = 20,
+    max_candidates: int | None = 20,
     max_results_per_query: int | None = None,
     population: str | None = None,
     use_cache: bool = True,
 ) -> list[GWASTraitCandidate]:
     """Search, merge, and rank GWAS dataset candidates for one trait target."""
-    max_results = max_results_per_query or max_candidates
+    max_results = max_results_per_query or max_candidates or 20
     candidates_by_dataset_id: dict[str, GWASTraitCandidate] = {}
 
     for query in generate_trait_queries(target):
@@ -112,6 +111,8 @@ def find_gwas_trait_candidates(
 
     candidates = list(candidates_by_dataset_id.values())
     candidates.sort(key=_candidate_sort_key, reverse=True)
+    if max_candidates is None or max_candidates <= 0:
+        return candidates
     return candidates[:max_candidates]
 
 
@@ -133,7 +134,14 @@ def select_gwas_trait_candidate(
         )
 
     if config is not None and ai_client is not None:
-        ai_selection = _select_candidate_with_ai(target, candidates, config, ai_client)
+        from .trait_reviewer import review_gwas_trait_candidates
+
+        ai_selection = review_gwas_trait_candidates(
+            target,
+            candidates,
+            config=config,
+            ai_client=ai_client,
+        )
         if ai_selection is not None:
             return ai_selection
 
@@ -196,85 +204,6 @@ def score_gwas_trait_candidate(
         score=score,
         match_status=match_status,
         reasons=_dedupe(reasons),
-    )
-
-
-def _select_candidate_with_ai(
-    target: TraitMatchTarget,
-    candidates: list[GWASTraitCandidate],
-    config: dict[str, Any],
-    ai_client: AIClient,
-) -> GWASTraitSelection | None:
-    payload = {
-        "target": {
-            "role": target.role,
-            "entity_text": target.entity_text,
-            "normalized_name": target.normalized_name,
-            "ontology_source": target.ontology_source,
-            "ontology_id": target.ontology_id,
-            "evidence_text": target.evidence_text,
-        },
-        "candidates": [
-            {
-                "gwas_id": candidate.dataset.provider_dataset_id,
-                "trait_name": candidate.dataset.trait_name,
-                "population": candidate.dataset.population,
-                "sample_size": candidate.dataset.sample_size,
-                "case_count": candidate.dataset.case_count,
-                "control_count": candidate.dataset.control_count,
-                "genome_build": candidate.dataset.genome_build,
-                "query": candidate.query,
-                "score": candidate.score,
-                "match_status": candidate.match_status,
-                "reasons": candidate.reasons,
-                "metadata": candidate.dataset.metadata,
-            }
-            for candidate in candidates
-        ],
-    }
-    request = build_ai_request(
-        config,
-        "gwas_trait_matching",
-        payload,
-        metadata={"role": target.role},
-    )
-    response = ai_client.generate(request)
-    parsed = response.parsed_json
-    if parsed is None and response.content:
-        try:
-            parsed = json.loads(response.content)
-        except json.JSONDecodeError:
-            parsed = None
-    if not isinstance(parsed, dict):
-        return None
-
-    match_status = str(parsed.get("match_status", "uncertain"))
-    selected_gwas_id = parsed.get("selected_gwas_id")
-    selected_candidate = next(
-        (
-            candidate
-            for candidate in candidates
-            if candidate.dataset.provider_dataset_id == selected_gwas_id
-        ),
-        None,
-    )
-    if match_status == "no_match":
-        selected_candidate = None
-    elif selected_candidate is None:
-        return None
-
-    rejected_ids = parsed.get("rejected_candidate_ids", [])
-    if not isinstance(rejected_ids, list):
-        rejected_ids = []
-
-    return GWASTraitSelection(
-        target=target,
-        candidate=selected_candidate,
-        match_status=match_status,
-        confidence=_optional_float(parsed.get("confidence")),
-        reasoning_summary=_clean_optional_string(parsed.get("reasoning_summary")),
-        rejected_candidate_ids=[str(value) for value in rejected_ids],
-        selection_method="ai",
     )
 
 
@@ -350,18 +279,3 @@ def _dedupe(values: list[str]) -> list[str]:
         if value not in result:
             result.append(value)
     return result
-
-
-def _optional_float(value: Any) -> float | None:
-    if value in (None, ""):
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _clean_optional_string(value: Any) -> str | None:
-    if not value:
-        return None
-    return str(value)

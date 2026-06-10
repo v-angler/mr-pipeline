@@ -22,6 +22,7 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from ai import create_ai_client  # noqa: E402
 from mr_analysis import OpenGWASClient, OpenGWASError  # noqa: E402
 from mr_analysis.workflow import run_mr_analysis  # noqa: E402
 from mr_analysis.trait_matching import TraitMatchTarget  # noqa: E402
@@ -93,6 +94,11 @@ def main() -> None:
         action="store_true",
         help="Fetch OpenGWAS responses even when cached data exists.",
     )
+    parser.add_argument(
+        "--use-ai",
+        action="store_true",
+        help="Ask the configured AI trait reviewer to select GWAS datasets.",
+    )
     args = parser.parse_args()
 
     config = load_config(
@@ -120,10 +126,12 @@ def main() -> None:
         evidence_text=args.evidence_text,
     )
     client = OpenGWASClient.from_config(config, PROJECT_ROOT)
+    ai_client = create_ai_client(config) if args.use_ai else None
 
     print("MR ANALYSIS WORKFLOW PROBE")
     print(f"  population: {population or 'NA'}")
     print(f"  cache: {'refresh' if args.refresh_cache else 'use when available'}")
+    print(f"  ai_trait_reviewer: {args.use_ai}")
     print(f"  run_methods: {not args.trait_only}")
     print("\nTARGETS")
     _print_target("exposure", exposure)
@@ -135,6 +143,7 @@ def main() -> None:
             outcome=outcome,
             search_client=client,
             analysis_client=client,
+            ai_client=ai_client,
             config=config,
             max_candidates=max_candidates,
             max_results_per_query=args.max_results_per_query,
@@ -224,6 +233,17 @@ def _print_trait_match(label: str, match) -> None:
         print(f"    {index}. {query}")
 
     selected = match.selected_candidate
+    if match.selection:
+        print(
+            f"  {label} review: {match.selection.match_status} "
+            f"via {match.selection.selection_method} "
+            f"confidence={match.selection.confidence}"
+        )
+        if match.selection.reasoning_summary:
+            print(f"    reasoning: {match.selection.reasoning_summary}")
+        if match.selection.retry_queries:
+            print(f"    retry_queries: {', '.join(match.selection.retry_queries)}")
+
     if selected is None:
         print(f"  {label} selected: none")
     else:
@@ -236,13 +256,6 @@ def _print_trait_match(label: str, match) -> None:
             f"n={sample_size} | score={selected.score:.2f} | "
             f"query={selected.query}"
         )
-        if match.selection:
-            print(
-                f"    selection: {match.selection.match_status} "
-                f"via {match.selection.selection_method} "
-                f"confidence={match.selection.confidence}"
-            )
-
     print(f"  {label} top candidates:")
     if not match.candidates:
         print("    no candidates")

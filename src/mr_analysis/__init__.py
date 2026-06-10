@@ -55,6 +55,7 @@ from .trait_matching import (
     score_gwas_trait_candidate,
     select_gwas_trait_candidate,
 )
+from .trait_reviewer import review_gwas_trait_candidates
 from .workflow import MRWorkflowResult, MRWorkflowTraitMatch, run_mr_analysis
 
 __all__ = [
@@ -92,6 +93,7 @@ __all__ = [
     "normalize_opengwas_record_payload",
     "opengwas_cache_dir",
     "retained_harmonized_snps",
+    "review_gwas_trait_candidates",
     "run_ivw",
     "run_mr_egger",
     "run_mr_analysis",
