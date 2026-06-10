@@ -5,7 +5,7 @@
 MR analysis has three separate levels in this project:
 
 1. Trait matching maps extracted exposure/outcome entities to accepted GWAS
-   datasets.
+   datasets and chooses a preferred dataset for the current default run.
 2. MR run planning combines accepted exposure datasets and accepted outcome
    datasets into dataset pairs.
 3. MR execution selects SNP instruments from one exposure GWAS dataset, fetches
@@ -17,9 +17,11 @@ the unit for one MR run; SNPs are the instruments used inside that run.
 
 ## Dataset Pair Strategies
 
-After AI trait review returns accepted exposure and outcome datasets, the
-workflow builds exposure x outcome dataset pairs. The pair execution strategy
-decides which pairs become MR runs.
+After AI trait review returns accepted exposure and outcome datasets, each side
+also has a preferred dataset. The current WebUI default run uses those preferred
+datasets. As batch execution matures, the workflow can build exposure x outcome
+dataset pairs from all accepted datasets. The pair execution strategy decides
+which pairs become MR runs.
 
 Planned strategies:
 

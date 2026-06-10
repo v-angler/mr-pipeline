@@ -285,7 +285,7 @@ def test_load_prompt_templates_reads_default_external_prompt_file():
     templates = load_prompt_templates(config)
 
     template = templates["gwas_trait_matching"]
-    assert template.version == "gwas_trait_matching_v2"
+    assert template.version == "gwas_trait_matching_v3"
     assert "review GWAS dataset candidates" in template.system_prompt
     assert template.user_template.endswith("{payload_json}")
 

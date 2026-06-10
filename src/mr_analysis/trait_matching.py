@@ -58,6 +58,7 @@ class GWASTraitSelection:
     accepted_candidates: list[GWASTraitCandidate] = field(default_factory=list)
     confidence: float | None = None
     reasoning_summary: str | None = None
+    preferred_reasoning_summary: str | None = None
     rejected_candidate_ids: list[str] = field(default_factory=list)
     retry_queries: list[str] = field(default_factory=list)
     selection_method: str = "score"

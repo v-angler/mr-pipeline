@@ -41,7 +41,7 @@ def review_gwas_trait_candidates(
         return None
 
     accepted_candidates = _accepted_candidates(parsed, candidates, match_status)
-    run_candidate = accepted_candidates[0] if accepted_candidates else None
+    run_candidate = _preferred_candidate(parsed, candidates, accepted_candidates)
     if match_status == "selected" and run_candidate is None:
         return None
 
@@ -52,6 +52,9 @@ def review_gwas_trait_candidates(
         accepted_candidates=accepted_candidates,
         confidence=_optional_float(parsed.get("confidence")),
         reasoning_summary=_clean_optional_string(parsed.get("reasoning_summary")),
+        preferred_reasoning_summary=_clean_optional_string(
+            parsed.get("preferred_reasoning_summary")
+        ),
         rejected_candidate_ids=_string_list(parsed.get("rejected_candidate_ids")),
         retry_queries=_string_list(parsed.get("retry_queries")),
         selection_method="ai",
@@ -132,6 +135,33 @@ def _accepted_candidates(
         accepted.append(candidate)
         seen.add(gwas_id)
     return accepted
+
+
+def _preferred_candidate(
+    parsed: dict[str, Any],
+    candidates: list[GWASTraitCandidate],
+    accepted_candidates: list[GWASTraitCandidate],
+) -> GWASTraitCandidate | None:
+    if not accepted_candidates:
+        return None
+
+    preferred_gwas_id = _clean_optional_string(parsed.get("preferred_gwas_id"))
+    if preferred_gwas_id is None:
+        preferred_gwas_id = _clean_optional_string(parsed.get("selected_gwas_id"))
+
+    if preferred_gwas_id is None:
+        return accepted_candidates[0]
+
+    accepted_ids = {
+        candidate.dataset.provider_dataset_id for candidate in accepted_candidates
+    }
+    if accepted_ids and preferred_gwas_id not in accepted_ids:
+        return None
+
+    candidates_by_id = {
+        candidate.dataset.provider_dataset_id: candidate for candidate in candidates
+    }
+    return candidates_by_id.get(preferred_gwas_id)
 
 
 def _optional_float(value: Any) -> float | None:

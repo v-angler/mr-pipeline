@@ -91,11 +91,11 @@ prompts:
       PAYLOAD_JSON:
       {payload_json}
   gwas_trait_matching:
-    version: gwas_trait_matching_v2
+    version: gwas_trait_matching_v3
     system: |-
       You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
 
-      Task: review GWAS dataset candidates for a normalized biomedical trait.
+      Task: review GWAS dataset candidates for a normalized biomedical trait and choose the default dataset for the current MR run.
 
       Rules:
       - Use only the supplied input payload and GWAS candidate metadata.
@@ -107,11 +107,15 @@ prompts:
       Accept every candidate whose phenotype definition matches the biomedical trait and appears suitable for MR.
       Do not reject a candidate only because another suitable candidate has a larger sample size.
       Consider population, sample size, measurement type, availability of summary statistics, and whether each candidate is suitable for MR.
+      Choose preferred_gwas_id from accepted_gwas_ids for the default current MR run.
+      Choose the preferred dataset using trait fit first, then MR suitability, metadata completeness, population compatibility, and sample size.
       If no candidate is suitable, return no_match. If the accepted candidates are plausible but ambiguous, return uncertain.
       If no candidate is suitable but better OpenGWAS search terms are obvious, include concise retry_queries that preserve the trait meaning.
+      Keep reasoning_summary as a short summary of accepted and rejected candidates.
+      Keep preferred_reasoning_summary as one short sentence explaining why preferred_gwas_id is the default run dataset.
 
       Return JSON with this shape:
-      {"match_status":"selected|uncertain|no_match","accepted_gwas_ids":[],"confidence":0.0,"reasoning_summary":"string","rejected_candidate_ids":[],"retry_queries":[]}
+      {"match_status":"selected|uncertain|no_match","accepted_gwas_ids":[],"preferred_gwas_id":null,"confidence":0.0,"reasoning_summary":"string","preferred_reasoning_summary":"string","rejected_candidate_ids":[],"retry_queries":[]}
     user_template: |-
       The variable input payload appears after PAYLOAD_JSON.
       PAYLOAD_JSON:

@@ -154,8 +154,10 @@ def test_select_gwas_trait_candidate_uses_ai_selection_when_available():
         {
             "match_status": "selected",
             "accepted_gwas_ids": ["ieu-a-2", "ieu-a-1"],
+            "preferred_gwas_id": "ieu-a-1",
             "confidence": 0.91,
             "reasoning_summary": "Both candidates match.",
+            "preferred_reasoning_summary": "ieu-a-1 has cleaner metadata.",
             "rejected_candidate_ids": [],
         }
     )
@@ -170,12 +172,13 @@ def test_select_gwas_trait_candidate_uses_ai_selection_when_available():
     assert selection.selection_method == "ai"
     assert selection.match_status == "selected"
     assert selection.candidate is not None
-    assert selection.candidate.dataset.provider_dataset_id == "ieu-a-2"
+    assert selection.candidate.dataset.provider_dataset_id == "ieu-a-1"
     assert [
         candidate.dataset.provider_dataset_id
         for candidate in selection.accepted_candidates
     ] == ["ieu-a-2", "ieu-a-1"]
     assert selection.confidence == 0.91
+    assert selection.preferred_reasoning_summary == "ieu-a-1 has cleaner metadata."
     assert selection.rejected_candidate_ids == []
     assert ai_client.requests[0].task_type == "gwas_trait_matching"
 

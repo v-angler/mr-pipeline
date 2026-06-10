@@ -172,8 +172,16 @@ def main() -> None:
             )
         else:
             print("  accepted=none")
+        if selection.candidate:
+            print(
+                "  default="
+                f"{selection.candidate.dataset.provider_dataset_id} "
+                f"trait={selection.candidate.dataset.trait_name}"
+            )
         if selection.reasoning_summary:
             print(f"  reasoning={selection.reasoning_summary}")
+        if selection.preferred_reasoning_summary:
+            print(f"  default_reason={selection.preferred_reasoning_summary}")
         if selection.rejected_candidate_ids:
             print("  rejected=" + ", ".join(selection.rejected_candidate_ids))
         if selection.retry_queries:

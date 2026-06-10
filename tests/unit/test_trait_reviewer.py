@@ -66,6 +66,49 @@ def test_review_gwas_trait_candidates_selects_valid_ai_choice():
     }
 
 
+def test_review_gwas_trait_candidates_uses_preferred_candidate_for_current_run():
+    target = TraitMatchTarget(role="outcome", entity_text="serum urate")
+    candidates = [
+        score_gwas_trait_candidate(
+            target,
+            _dataset("ieu-a-1", "Urate", 1000),
+            query="urate",
+            population="EUR",
+        ),
+        score_gwas_trait_candidate(
+            target,
+            _dataset("ieu-b-5137", "Urate", 440466),
+            query="urate",
+            population="EUR",
+        ),
+    ]
+    ai_client = FakeAIClient(
+        {
+            "match_status": "selected",
+            "accepted_gwas_ids": ["ieu-a-1", "ieu-b-5137"],
+            "preferred_gwas_id": "ieu-b-5137",
+            "confidence": 0.9,
+            "reasoning_summary": "Both candidates match.",
+            "preferred_reasoning_summary": "ieu-b-5137 has the largest sample size.",
+        }
+    )
+
+    selection = review_gwas_trait_candidates(
+        target,
+        candidates,
+        config=_ai_config(),
+        ai_client=ai_client,
+    )
+
+    assert selection is not None
+    assert selection.candidate is candidates[1]
+    assert selection.accepted_candidates == candidates
+    assert (
+        selection.preferred_reasoning_summary
+        == "ieu-b-5137 has the largest sample size."
+    )
+
+
 def test_review_gwas_trait_candidates_accepts_no_match_with_retry_queries():
     target = TraitMatchTarget(role="exposure", entity_text="gut microbiota")
     candidates = [
@@ -128,7 +171,7 @@ def test_review_gwas_trait_candidates_rejects_invalid_selected_id():
     assert selection is None
 
 
-def test_review_gwas_trait_candidates_uses_first_accepted_candidate_for_current_run():
+def test_review_gwas_trait_candidates_uses_first_accepted_candidate_without_preferred_id():
     target = TraitMatchTarget(role="outcome", entity_text="serum urate")
     candidates = [
         score_gwas_trait_candidate(

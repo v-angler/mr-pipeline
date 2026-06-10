@@ -249,12 +249,21 @@ def _persist_selected_candidate(
                     if selection
                     else [selected_candidate.dataset.provider_dataset_id]
                 ),
+                "preferred_candidate_id": selected_candidate.dataset.provider_dataset_id,
+                "preferred_reasoning_summary": (
+                    selection.preferred_reasoning_summary if selection else None
+                ),
                 "rejected_candidate_ids": (
                     selection.rejected_candidate_ids if selection else []
                 ),
                 "retry_queries": selection.retry_queries if selection else [],
             },
-            ai_reasoning_summary=selection.reasoning_summary if selection else None,
+            ai_reasoning_summary=(
+                selection.preferred_reasoning_summary
+                or selection.reasoning_summary
+                if selection
+                else None
+            ),
         ),
     )
 

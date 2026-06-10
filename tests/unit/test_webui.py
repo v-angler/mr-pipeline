@@ -214,6 +214,8 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
             assert "ieu-b-5137" in response.text
             assert "IVW" in response.text
             assert "Dataset pair strategy: ai_best_match" in response.text
+            assert "AI review summary" in response.text
+            assert "Default dataset reason" in response.text
             assert response.text.index("Removed reason") < response.text.index(
                 "Retained SNPs"
             )
@@ -270,8 +272,11 @@ def _fake_trait_match(entity_text: str, dataset_id: str, trait_name: str) -> dic
         "selection": {
             "match_status": "selected",
             "confidence": 1.0,
-            "selection_method": "score",
-            "reasoning_summary": "Selected highest-scoring candidate.",
+            "selection_method": "ai",
+            "reasoning_summary": "All matching candidates were accepted.",
+            "preferred_reasoning_summary": (
+                "Selected as the default dataset because it has complete metadata."
+            ),
         },
         "candidates": [
             {

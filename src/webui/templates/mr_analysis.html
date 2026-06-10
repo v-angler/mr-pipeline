@@ -135,6 +135,9 @@
               {% endif %}
             </p>
             {% if match.selection.reasoning_summary %}
+              <div class="label">
+                {% if match.selection.selection_method == "ai" %}AI review summary{% else %}Selection summary{% endif %}
+              </div>
               <p>{{ match.selection.reasoning_summary }}</p>
             {% endif %}
             {% if match.selection.accepted_candidate_ids %}
@@ -154,6 +157,10 @@
               · n={{ match.selected.sample_size or "NA" }}
               · score={{ "%.2f"|format(match.selected.score) }}
             </p>
+            {% if match.selection and match.selection.preferred_reasoning_summary %}
+              <div class="label">Default dataset reason</div>
+              <p>{{ match.selection.preferred_reasoning_summary }}</p>
+            {% endif %}
           {% else %}
             <p class="empty">No dataset available for the current MR run.</p>
           {% endif %}

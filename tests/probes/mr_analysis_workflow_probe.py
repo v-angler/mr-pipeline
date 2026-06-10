@@ -241,6 +241,11 @@ def _print_trait_match(label: str, match) -> None:
         )
         if match.selection.reasoning_summary:
             print(f"    reasoning: {match.selection.reasoning_summary}")
+        if match.selection.preferred_reasoning_summary:
+            print(
+                "    default_reason: "
+                f"{match.selection.preferred_reasoning_summary}"
+            )
         if match.selection.accepted_candidates:
             print(
                 "    accepted: "
