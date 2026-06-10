@@ -2,6 +2,7 @@
 # config/local.yml is ignored by Git and is the only file most users need to edit.
 
 ai:
+  enabled: true
   api_key: replace-me
 
 literature:

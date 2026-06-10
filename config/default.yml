@@ -16,7 +16,7 @@ logging:
   file: logs/pipeline.log
 
 ai:
-  enabled: false
+  enabled: true
   provider: deepseek
   base_url: https://api.deepseek.com
   model: deepseek-v4-flash
@@ -38,6 +38,9 @@ ai:
       thinking_enabled: true
       reasoning_effort: high
     gwas_trait_matching:
+      thinking_enabled: true
+      reasoning_effort: high
+    gwas_pair_selection:
       thinking_enabled: true
       reasoning_effort: high
 
@@ -127,6 +130,7 @@ gwas:
     max_candidates_per_query: 20
 
 mr:
+  dataset_pair_strategy: ai_best_match
   methods:
     - ivw
     - mr_egger

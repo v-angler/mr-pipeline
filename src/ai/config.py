@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -47,7 +48,7 @@ def load_ai_config(config: dict[str, Any]) -> AIConfig:
         timeout_seconds=int(values.get("timeout_seconds", 60)),
         max_retries=int(values.get("max_retries", 2)),
         tasks=_load_task_configs(values),
-        api_key=_clean_api_key(values.get("api_key")),
+        api_key=_load_api_key(values),
     )
 
 
@@ -69,8 +70,17 @@ def _load_task_configs(values: dict[str, Any]) -> dict[str, AITaskConfig]:
     return task_configs
 
 
-def _clean_api_key(value: Any) -> str | None:
-    return _clean_optional_string(value)
+def _load_api_key(values: dict[str, Any]) -> str | None:
+    configured_key = _clean_optional_string(values.get("api_key"))
+    if configured_key:
+        return configured_key
+
+    provider = str(values.get("provider", "deepseek")).upper().replace("-", "_")
+    provider_key = _clean_optional_string(os.environ.get(f"{provider}_API_KEY"))
+    if provider_key:
+        return provider_key
+
+    return None
 
 
 def _clean_optional_string(value: Any) -> str | None:
