@@ -53,7 +53,37 @@ semantic accept/reject and preferred-dataset decision after rule-based ranking.
 
 One `mr_run` represents one exposure/outcome GWAS dataset pair. The
 `mr_gwas_dataset_selections` table stores the two dataset members used by that
-run, one exposure row and one outcome row.
+run, one exposure row and one outcome row. Accepted candidate sets are reviewed
+first; the dataset-pair execution strategy decides which accepted exposure and
+outcome datasets become MR runs.
+
+The `mr_gwas_dataset_selections.match_status` value describes the reviewed
+selection status for that role in the run:
+
+- `selected`: this dataset was selected for the MR run.
+- `uncertain`: a dataset was retained for traceability, but the match should be
+  treated as uncertain and should not be used for high-confidence conclusions.
+- `no_match`: no suitable dataset was found. Because `gwas_dataset_id` is
+  required, this status is normally represented at the workflow or `mr_runs`
+  status level rather than as a row in `mr_gwas_dataset_selections`.
+
+Candidate-scoring statuses such as `candidate` and `weak_candidate` belong to
+the pre-review ranked candidate list. They can be stored inside `query_json` for
+traceability, but they should not be used as final
+`mr_gwas_dataset_selections.match_status` values.
+
+OpenGWAS API response caching and database persistence are separate concerns.
+The `.cache/mr-pipeline/opengwas` directory stores raw provider API responses
+and can be deleted to force fresh requests. The `gwas_datasets` table stores
+provider dataset metadata that the project has selected or used, so MR runs can
+be traced back to stable provider dataset IDs.
+
+In `gwas_datasets`, `metadata_json` stores extra metadata returned by the
+provider that is not promoted into dedicated columns. For OpenGWAS this can
+include fields such as notes, publication details, release-specific flags, and
+other provider-specific values. The `population` column is provider metadata;
+the WebUI can use known local values as suggestions, while `ALL` is only a UI
+preference that means no population filter is applied.
 
 Accepted candidate sets can initially be stored in run configuration or review
 metadata. A dedicated table for accepted candidate sets can be added later if

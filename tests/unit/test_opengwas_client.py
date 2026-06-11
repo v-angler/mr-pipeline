@@ -118,6 +118,35 @@ def test_open_gwas_client_searches_cached_trait_metadata(tmp_path):
     assert results[0].trait_name == "Serum urate levels"
 
 
+def test_open_gwas_client_from_config_can_disable_api_response_cache(tmp_path):
+    cache_dir = tmp_path / "opengwas-cache"
+    client = OpenGWASClient.from_config(
+        {
+            "gwas": {
+                "cache_api_responses": False,
+                "cache_dir": str(cache_dir),
+                "opengwas_jwt": "test-token",
+            }
+        },
+        session=FakeSession(
+            [
+                {
+                    "ieu-a-2": {
+                        "trait": "Body mass index",
+                        "sample_size": 1000,
+                    }
+                }
+            ]
+        ),
+    )
+
+    rows = client.gwasinfo()
+
+    assert rows[0]["id"] == "ieu-a-2"
+    assert client.cache is None
+    assert not cache_dir.exists()
+
+
 def test_open_gwas_client_reports_missing_jwt_for_unauthorized_response():
     client = OpenGWASClient(session=FakeSession([None], status_code=401))
 

@@ -138,12 +138,15 @@ class OpenGWASClient:
     ) -> "OpenGWASClient":
         """Build an OpenGWAS client from pipeline configuration."""
         gwas_config = config.get("gwas", {})
+        cache = None
+        if bool(gwas_config.get("cache_api_responses", True)):
+            cache = OpenGWASCache.from_config(config, project_root)
         return cls(
             base_url=str(gwas_config.get("base_url", "https://api.opengwas.io/api")),
             jwt=_clean_optional_string(gwas_config.get("opengwas_jwt")),
             timeout_seconds=int(gwas_config.get("timeout_seconds", 60)),
             association_batch_size=int(gwas_config.get("association_batch_size", 64)),
-            cache=OpenGWASCache.from_config(config, project_root),
+            cache=cache,
             session=session,
         )
 

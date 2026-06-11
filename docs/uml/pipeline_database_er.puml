@@ -160,12 +160,6 @@ entity "gwas_datasets" as gwas_datasets {
   UNIQUE(provider, provider_dataset_id)
 }
 
-note right of gwas_datasets
-  population stores provider dataset metadata.
-  WebUI uses known values as suggestions.
-  ALL is a UI preference and is not stored.
-end note
-
 entity "mr_runs" as mr_runs {
   * id : INTEGER <<PK>>
   --
@@ -195,13 +189,6 @@ entity "mr_gwas_dataset_selections" as mr_gwas_dataset_selections {
   --
   UNIQUE(mr_run_id, role)
 }
-
-note right of mr_gwas_dataset_selections
-  One mr_run represents one exposure/outcome
-  GWAS dataset pair. Accepted candidate sets
-  are reviewed first; an execution strategy
-  decides which pairs become MR runs.
-end note
 
 entity "mr_instruments" as mr_instruments {
   * id : INTEGER <<PK>>

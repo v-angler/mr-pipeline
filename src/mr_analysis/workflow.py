@@ -227,7 +227,9 @@ def _persist_selected_candidate(
             gwas_dataset_id=dataset_id,
             role=match.target.role,
             match_status=(
-                selection.match_status if selection else selected_candidate.match_status
+                selection.match_status
+                if selection
+                else _final_selection_status(selected_candidate)
             ),
             confidence=(
                 selection.confidence
@@ -267,6 +269,10 @@ def _persist_selected_candidate(
             ),
         ),
     )
+
+
+def _final_selection_status(candidate: GWASTraitCandidate) -> str:
+    return "selected" if candidate.match_status == "candidate" else "uncertain"
 
 
 def _trait_matching_status(
