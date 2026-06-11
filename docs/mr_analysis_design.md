@@ -41,6 +41,32 @@ When full dataset-pair planning is implemented, `ai_best_match` should choose
 which accepted pair or pairs to run first; it should not change which individual
 GWAS datasets were accepted during trait matching.
 
+## Trait Query Planning
+
+GWAS trait matching starts with AI query generation when an AI client is
+available. The generated queries are combined with deterministic fallback
+queries from the extracted entity text and normalized name. Broad fallback
+queries are kept in query metadata and searched after preferred queries.
+
+If the first search produces no candidates, or AI review returns `no_match` or
+`uncertain`, the workflow can run AI query refinement for a limited number of
+rounds. Refined queries are searched and merged with the previous candidates
+before trait review is rerun.
+
+By default, each AI query generation or refinement step searches at most 5
+queries, and query refinement runs at most 3 rounds. These values live under
+`gwas.trait_search.max_generated_queries` and
+`gwas.trait_search.max_refinement_rounds`; the WebUI can override them for one
+run.
+
+Short trait labels are not treated as substring matches. For example, `ON`
+should not be ranked as a strong candidate for `uric acid production` just
+because the letters appear inside `production`.
+
+AI trait review cannot promote a local `weak_candidate` to a selected MR
+dataset. If all AI-accepted candidates are below the local candidate threshold,
+the workflow records `no_match` and stops or retries query refinement.
+
 ## Trait Candidate Scores
 
 The `Score` shown for top GWAS trait candidates is a local ranking score, not an

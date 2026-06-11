@@ -25,15 +25,15 @@ fork again
   :Search outcome GWAS traits\nwith generated queries;
 end fork
 
-while (Any required GWAS candidate\nlist missing and refinement\nrounds remain?) is (yes)
+while (Any required GWAS candidate\nlist missing or not accepted,\nand refinement rounds remain?) is (yes)
   :Load AI task config and prompt\nfor gwas_query_refinement;
-  :Ask AI whether missing trait\nsearches should be retried;
+  :Ask AI whether failed or\nuncertain trait searches\nshould be retried;
   if (AI returned refined\nqueries?) then (yes)
     fork
-      :Regenerate exposure queries\nwhen exposure candidates are missing;
+      :Regenerate exposure queries\nwhen exposure search needs retry;
       :Search exposure GWAS traits\nwith refined queries;
     fork again
-      :Regenerate outcome queries\nwhen outcome candidates are missing;
+      :Regenerate outcome queries\nwhen outcome search needs retry;
       :Search outcome GWAS traits\nwith refined queries;
     end fork
     :Increment query refinement\nround counter;
