@@ -389,6 +389,17 @@ th {
   text-transform: uppercase;
 }
 
+.compact-table {
+  margin-top: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.compact-table th,
+.compact-table td {
+  padding: 7px 9px;
+}
+
 tr:last-child td {
   border-bottom: 0;
 }

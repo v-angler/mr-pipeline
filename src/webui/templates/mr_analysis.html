@@ -65,6 +65,14 @@
             Max results per query
             <input type="number" name="max_results_per_query" min="1" max="100" value="{{ max_results_per_query }}">
           </label>
+          <label>
+            Max generated queries
+            <input type="number" name="max_generated_queries" min="0" max="20" value="{{ max_generated_queries }}">
+          </label>
+          <label>
+            Query refinement rounds
+            <input type="number" name="max_refinement_rounds" min="0" max="10" value="{{ max_refinement_rounds }}">
+          </label>
         </div>
         <label class="check-row">
           <input type="checkbox" name="use_cache" {% if use_cache %}checked{% endif %}>
@@ -102,22 +110,27 @@
       </div>
     {% endif %}
     {% if mr_result.allowance_headers %}
-      <table>
-        <thead>
-          <tr>
-            <th>OpenGWAS allowance header</th>
-            <th>Value</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for key, value in mr_result.allowance_headers.items() %}
-            <tr>
-              <td>{{ key }}</td>
-              <td>{{ value }}</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <details class="advanced-options">
+        <summary>Debug details</summary>
+        <div class="advanced-options-body">
+          <table>
+            <thead>
+              <tr>
+                <th>OpenGWAS allowance header</th>
+                <th>Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for key, value in mr_result.allowance_headers.items() %}
+                <tr>
+                  <td>{{ key }}</td>
+                  <td>{{ value }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
     {% endif %}
   </section>
 
@@ -131,12 +144,104 @@
             {{ match.target.entity_text }}
             {% if match.target.normalized_name %} · normalized: {{ match.target.normalized_name }}{% endif %}
           </p>
-          <div class="label">Generated queries</div>
+          <div class="label">Searched queries</div>
           <ul class="plain-list">
             {% for query in match.queries %}
               <li>{{ query }}</li>
             {% endfor %}
           </ul>
+          {% if match.query_generation and match.query_generation.generation_method != "rules" %}
+            <p class="meta">
+              Query generation: {{ match.query_generation.generation_method }}
+              {% if match.query_generation.confidence is not none %}
+                · confidence={{ "%.2f"|format(match.query_generation.confidence) }}
+              {% endif %}
+            </p>
+            {% if match.query_generation.reasoning_summary %}
+              <p>{{ match.query_generation.reasoning_summary }}</p>
+            {% endif %}
+          {% endif %}
+          {% if match.query_refinements %}
+            <div class="label">Query refinement</div>
+            {% for refinement in match.query_refinements %}
+              <p class="meta">
+                round {{ refinement.refinement_round }} · {{ refinement.generation_method }}
+                {% if refinement.confidence is not none %}
+                  · confidence={{ "%.2f"|format(refinement.confidence) }}
+                {% endif %}
+              </p>
+              {% if refinement.reasoning_summary %}
+                <p>{{ refinement.reasoning_summary }}</p>
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+          {% if match.query_searches %}
+            <div class="label">Search results by query</div>
+            <table class="compact-table">
+              <thead>
+                <tr>
+                  <th>Stage</th>
+                  <th>Query</th>
+                  <th>Candidates</th>
+                  <th>Top result</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for search in match.query_searches %}
+                  <tr>
+                    <td>
+                      {{ search.stage }}
+                      {% if search.refinement_round %} {{ search.refinement_round }}{% endif %}
+                    </td>
+                    <td>{{ search.query }}</td>
+                    <td>{{ search.candidate_count }}</td>
+                    <td>
+                      {% if search.top_candidates %}
+                        {% set top = search.top_candidates[0] %}
+                        {{ top.provider_dataset_id }} · {{ top.trait_name }} · score={{ "%.2f"|format(top.score) }}
+                      {% else %}
+                        No candidates
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          {% endif %}
+          {% if match.selection_attempts and match.selection_attempts|length > 1 %}
+            <div class="label">Review rounds</div>
+            <table class="compact-table">
+              <thead>
+                <tr>
+                  <th>Round</th>
+                  <th>Status</th>
+                  <th>Preferred</th>
+                  <th>Retry queries</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for attempt in match.selection_attempts %}
+                  <tr>
+                    <td>{{ loop.index }}</td>
+                    <td>
+                      {{ attempt.match_status }} via {{ attempt.selection_method }}
+                      {% if attempt.confidence is not none %}
+                        · {{ "%.2f"|format(attempt.confidence) }}
+                      {% endif %}
+                    </td>
+                    <td>{{ attempt.preferred_candidate_id or "NA" }}</td>
+                    <td>
+                      {% if attempt.retry_queries %}
+                        {{ attempt.retry_queries|join(", ") }}
+                      {% else %}
+                        NA
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          {% endif %}
 
           {% if match.selection %}
             <div class="label">Selection review</div>
@@ -272,7 +377,13 @@
         </tbody>
       </table>
     {% else %}
-      <p class="empty">No MR method results. Enable method execution to fetch instruments and run estimation.</p>
+      {% if mr_result.failure_reason %}
+        <p class="empty">No MR method results because the workflow stopped before MR estimation.</p>
+      {% elif not run_methods %}
+        <p class="empty">No MR method results because method execution was not requested for this run.</p>
+      {% else %}
+        <p class="empty">No MR method results were produced for this run.</p>
+      {% endif %}
     {% endif %}
   </section>
 {% endif %}

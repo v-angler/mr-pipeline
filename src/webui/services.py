@@ -346,6 +346,8 @@ def run_mr_analysis_from_form(
     evidence_text: str = "",
     dataset_pair_strategy: str = "ai_best_match",
     population: str = "",
+    max_generated_queries: int | None = None,
+    max_refinement_rounds: int | None = None,
     max_candidates: int | None = None,
     max_results_per_query: int | None = None,
     use_cache: bool = True,
@@ -353,8 +355,18 @@ def run_mr_analysis_from_form(
 ) -> dict[str, Any]:
     """Run transient MR analysis from WebUI form values."""
     config = copy.deepcopy(load_runtime_config(project_root))
-    gwas_config = config.get("gwas", {})
-    trait_search_config = gwas_config.get("trait_search", {})
+    gwas_config = config.setdefault("gwas", {})
+    trait_search_config = gwas_config.setdefault("trait_search", {})
+    _apply_trait_search_override(
+        trait_search_config,
+        "max_generated_queries",
+        max_generated_queries,
+    )
+    _apply_trait_search_override(
+        trait_search_config,
+        "max_refinement_rounds",
+        max_refinement_rounds,
+    )
     resolved_dataset_pair_strategy = _resolve_dataset_pair_strategy(
         dataset_pair_strategy,
         config,
@@ -1124,6 +1136,19 @@ def _trait_match_summary(match) -> dict[str, Any]:
             "evidence_text": match.target.evidence_text,
         },
         "queries": match.queries,
+        "query_generation": _query_plan_summary(match.query_generation),
+        "query_refinements": [
+            _query_plan_summary(refinement)
+            for refinement in match.query_refinements
+        ],
+        "query_searches": [
+            _query_search_summary(query_search)
+            for query_search in match.query_searches
+        ],
+        "selection_attempts": [
+            _selection_attempt_summary(selection)
+            for selection in match.selection_attempts
+        ],
         "selected": _trait_candidate_summary(selected) if selected else None,
         "selection": (
             {
@@ -1147,6 +1172,55 @@ def _trait_match_summary(match) -> dict[str, Any]:
         "candidates": [
             _trait_candidate_summary(candidate) for candidate in match.candidates[:10]
         ],
+    }
+
+
+def _query_search_summary(query_search) -> dict[str, Any]:
+    return {
+        "query": query_search.query,
+        "stage": query_search.stage,
+        "refinement_round": query_search.refinement_round,
+        "candidate_count": len(query_search.candidates),
+        "top_candidates": [
+            _trait_candidate_summary(candidate)
+            for candidate in query_search.candidates[:3]
+        ],
+    }
+
+
+def _selection_attempt_summary(selection) -> dict[str, Any]:
+    return {
+        "match_status": selection.match_status,
+        "confidence": selection.confidence,
+        "selection_method": selection.selection_method,
+        "reasoning_summary": selection.reasoning_summary,
+        "preferred_reasoning_summary": selection.preferred_reasoning_summary,
+        "accepted_candidate_ids": [
+            candidate.dataset.provider_dataset_id
+            for candidate in selection.accepted_candidates
+        ],
+        "preferred_candidate_id": (
+            selection.candidate.dataset.provider_dataset_id
+            if selection.candidate
+            else None
+        ),
+        "rejected_candidate_ids": selection.rejected_candidate_ids,
+        "retry_queries": selection.retry_queries,
+    }
+
+
+def _query_plan_summary(plan) -> dict[str, Any] | None:
+    if plan is None:
+        return None
+    return {
+        "queries": plan.queries,
+        "broad_queries": plan.broad_queries,
+        "excluded_queries": plan.excluded_queries,
+        "confidence": plan.confidence,
+        "reasoning_summary": plan.reasoning_summary,
+        "generation_method": plan.generation_method,
+        "task_type": plan.task_type,
+        "refinement_round": plan.refinement_round,
     }
 
 
@@ -1181,6 +1255,16 @@ def _resolve_candidate_limit(
     if max_candidates <= 0:
         return None
     return max_candidates
+
+
+def _apply_trait_search_override(
+    trait_search_config: dict[str, Any],
+    key: str,
+    value: int | None,
+) -> None:
+    if value is None:
+        return
+    trait_search_config[key] = max(0, value)
 
 
 def _resolve_population_preference(population: str) -> str | None:

@@ -263,6 +263,8 @@ async def mr_analysis_submit(
     evidence_text: str = Form(""),
     dataset_pair_strategy: str = Form("ai_best_match"),
     population: str = Form(""),
+    max_generated_queries: str = Form(""),
+    max_refinement_rounds: str = Form(""),
     max_candidates: str = Form(""),
     max_results_per_query: str = Form(""),
     use_cache: bool = Form(False),
@@ -279,6 +281,8 @@ async def mr_analysis_submit(
         "evidence_text": evidence_text,
         "dataset_pair_strategy": dataset_pair_strategy,
         "population": population,
+        "max_generated_queries": max_generated_queries,
+        "max_refinement_rounds": max_refinement_rounds,
         "max_candidates": max_candidates,
         "max_results_per_query": max_results_per_query,
         "use_cache": use_cache,
@@ -295,6 +299,8 @@ async def mr_analysis_submit(
             evidence_text=evidence_text,
             dataset_pair_strategy=dataset_pair_strategy,
             population=population,
+            max_generated_queries=_optional_int_form(max_generated_queries),
+            max_refinement_rounds=_optional_int_form(max_refinement_rounds),
             max_candidates=_optional_int_form(max_candidates),
             max_results_per_query=_optional_int_form(max_results_per_query),
             use_cache=use_cache,
@@ -454,6 +460,12 @@ def _render_mr_analysis(
         "dataset_pair_strategy_options": services.MR_DATASET_PAIR_STRATEGY_OPTIONS,
         "population": "ALL",
         "population_options": services.list_gwas_population_options(root),
+        "max_generated_queries": runtime_config.get("gwas", {})
+        .get("trait_search", {})
+        .get("max_generated_queries", 5),
+        "max_refinement_rounds": runtime_config.get("gwas", {})
+        .get("trait_search", {})
+        .get("max_refinement_rounds", 3),
         "max_candidates": "",
         "max_results_per_query": "",
         "use_cache": True,

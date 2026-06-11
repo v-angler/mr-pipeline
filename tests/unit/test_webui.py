@@ -107,6 +107,12 @@ def test_webui_mr_analysis_form_keeps_advanced_fields_blank(tmp_path):
             assert '<option value="ALL"></option>' in response.text
             assert '<details class="advanced-options">' in response.text
             assert "Evidence context" in response.text
+            assert 'name="max_generated_queries" min="0" max="20" value="5"' in (
+                response.text
+            )
+            assert 'name="max_refinement_rounds" min="0" max="10" value="3"' in (
+                response.text
+            )
             assert 'id="mr-analysis-form"' in response.text
             assert 'id="mr-analysis-running"' in response.text
             assert "Running MR analysis..." in response.text
@@ -171,6 +177,8 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
         assert kwargs["exposure_text"] == "body mass index"
         assert kwargs["outcome_text"] == "uric acid dysregulation"
         assert kwargs["dataset_pair_strategy"] == "ai_best_match"
+        assert kwargs["max_generated_queries"] == 5
+        assert kwargs["max_refinement_rounds"] == 3
         assert kwargs["max_candidates"] is None
         return {
             "status": "completed",
@@ -219,6 +227,8 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
                     "exposure_text": "body mass index",
                     "outcome_text": "uric acid dysregulation",
                     "dataset_pair_strategy": "ai_best_match",
+                    "max_generated_queries": "5",
+                    "max_refinement_rounds": "3",
                     "use_cache": "on",
                     "run_methods": "on",
                 },
@@ -233,6 +243,63 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
             assert response.text.index("Removed reason") < response.text.index(
                 "Retained SNPs"
             )
+
+    asyncio.run(submit_form())
+
+
+def test_webui_mr_analysis_failure_explains_missing_method_results(
+    tmp_path,
+    monkeypatch,
+):
+    _write_config(tmp_path)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    def fake_run_mr_analysis_from_form(project_root: Path, **kwargs):
+        assert project_root == tmp_path
+        return {
+            "status": "failed",
+            "failure_reason": "insufficient_instruments",
+            "failure_message": "Only 1 exposure instruments were found.",
+            "mr_run_id": None,
+            "dataset_pair_strategy": "ai_best_match",
+            "allowance_headers": {},
+            "exposure": _fake_trait_match("bile acids", "ebi-a-1", "Bile acid"),
+            "outcome": _fake_trait_match(
+                "uric acid production", "ieu-b-5137", "Urate"
+            ),
+            "exposure_instrument_count": 1,
+            "outcome_association_count": 0,
+            "harmonized_retained_count": 0,
+            "harmonized_removed_count": 0,
+            "removed_reasons": {},
+            "mr_results": [],
+        }
+
+    monkeypatch.setattr(
+        webui_services,
+        "run_mr_analysis_from_form",
+        fake_run_mr_analysis_from_form,
+    )
+
+    async def submit_form():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.post(
+                "/mr-analysis/run",
+                data={
+                    "exposure_text": "bile acids",
+                    "outcome_text": "uric acid production",
+                    "dataset_pair_strategy": "ai_best_match",
+                    "run_methods": "on",
+                },
+            )
+            assert response.status_code == 200
+            assert "No MR method results because the workflow stopped" in (
+                response.text
+            )
+            assert "Enable method execution" not in response.text
 
     asyncio.run(submit_form())
 
