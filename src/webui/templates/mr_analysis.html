@@ -11,6 +11,15 @@
 
 <section>
   <form id="mr-analysis-form" class="tool-form" method="post" action="/mr-analysis/run">
+    {% if relation_id %}
+      <input type="hidden" name="relation_id" value="{{ relation_id }}">
+      <div class="notice">
+        Running MR from relation #{{ relation_id }}.
+        {% if relation and relation.title %}
+          {{ relation.title }}
+        {% endif %}
+      </div>
+    {% endif %}
     <div class="form-row">
       <label>
         Exposure
@@ -83,6 +92,9 @@
     </div>
     {% if mr_result.dataset_pair_strategy %}
       <p class="meta">Dataset pair strategy: {{ mr_result.dataset_pair_strategy }}</p>
+    {% endif %}
+    {% if mr_result.mr_run_id %}
+      <p><a class="button-link" href="/mr-runs/{{ mr_result.mr_run_id }}">View persisted MR run</a></p>
     {% endif %}
     {% if mr_result.failure_reason %}
       <div class="notice error">

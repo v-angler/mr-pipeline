@@ -96,7 +96,7 @@
       <tbody>
         {% for run in mr_runs %}
           <tr>
-            <td>{{ run.id }}</td>
+            <td><a href="/mr-runs/{{ run.id }}">{{ run.id }}</a></td>
             <td>{{ run.relation_id }}</td>
             <td>{{ run.status }}</td>
             <td>{{ run.failure_reason or "" }}</td>

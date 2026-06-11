@@ -240,16 +240,22 @@ async def normalization_run_submit(
 @router.get("/mr-analysis", response_class=HTMLResponse)
 async def mr_analysis_form(
     request: Request,
+    relation_id: int | None = Query(None),
     message: str | None = None,
     error: str | None = None,
 ) -> HTMLResponse:
     """Render MR analysis controls."""
-    return _render_mr_analysis(request, {"message": message, "error": error})
+    return _render_mr_analysis(
+        request,
+        relation_id=relation_id,
+        extra={"message": message, "error": error},
+    )
 
 
 @router.post("/mr-analysis/run", response_class=HTMLResponse)
 async def mr_analysis_submit(
     request: Request,
+    relation_id: str = Form(""),
     exposure_text: str = Form(...),
     outcome_text: str = Form(...),
     exposure_normalized_name: str = Form(""),
@@ -263,7 +269,9 @@ async def mr_analysis_submit(
     run_methods: bool = Form(False),
 ) -> HTMLResponse:
     """Run transient MR analysis and render the result summary."""
+    parsed_relation_id = _optional_int_form(relation_id)
     form_values = {
+        "relation_id": parsed_relation_id,
         "exposure_text": exposure_text,
         "outcome_text": outcome_text,
         "exposure_normalized_name": exposure_normalized_name,
@@ -279,6 +287,7 @@ async def mr_analysis_submit(
     try:
         result = services.run_mr_analysis_from_form(
             _project_root(request),
+            relation_id=parsed_relation_id,
             exposure_text=exposure_text,
             outcome_text=outcome_text,
             exposure_normalized_name=exposure_normalized_name,
@@ -293,7 +302,8 @@ async def mr_analysis_submit(
         )
         return _render_mr_analysis(
             request,
-            {
+            relation_id=parsed_relation_id,
+            extra={
                 "message": "MR analysis completed.",
                 "mr_result": result,
                 **form_values,
@@ -302,11 +312,26 @@ async def mr_analysis_submit(
     except Exception as error:
         return _render_mr_analysis(
             request,
-            {
+            relation_id=parsed_relation_id,
+            extra={
                 "error": str(error),
                 **form_values,
             },
         )
+
+
+@router.get("/mr-runs/{run_id}", response_class=HTMLResponse)
+async def mr_run_detail(request: Request, run_id: int) -> HTMLResponse:
+    """Render one persisted MR run."""
+    detail = services.mr_run_detail(_project_root(request), run_id)
+    return _render(
+        request,
+        "mr_run_detail.html",
+        {
+            "detail": detail,
+            "run_id": run_id,
+        },
+    )
 
 
 @router.get("/runs", response_class=HTMLResponse)
@@ -410,10 +435,13 @@ def _render_normalization(
 
 
 def _render_mr_analysis(
-    request: Request, extra: dict[str, Any] | None = None
+    request: Request,
+    relation_id: int | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> HTMLResponse:
     root = _project_root(request)
     runtime_config = services.load_runtime_config(root)
+    relation_context = services.mr_analysis_page_data(root, relation_id=relation_id)
     context = {
         "exposure_text": "",
         "outcome_text": "",
@@ -431,6 +459,7 @@ def _render_mr_analysis(
         "use_cache": True,
         "run_methods": False,
     }
+    context.update(relation_context)
     if extra:
         context.update(extra)
     return _render(request, "mr_analysis.html", context)

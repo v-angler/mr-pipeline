@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -18,7 +19,12 @@ from exposure_outcome import (
 )
 from exposure_outcome.database import initialize_extraction_schema
 from lit_mining.retrieval import retrieve_literature
-from mr_analysis import OpenGWASClient, TraitMatchTarget, run_mr_analysis
+from mr_analysis import (
+    OpenGWASClient,
+    TraitMatchTarget,
+    initialize_mr_schema,
+    run_mr_analysis,
+)
 from pipeline_config import load_config
 from storage.database import connect_database
 from storage.literature import initialize_literature_schema
@@ -332,6 +338,7 @@ def run_entity_normalization(
 def run_mr_analysis_from_form(
     project_root: Path,
     *,
+    relation_id: int | None = None,
     exposure_text: str,
     outcome_text: str,
     exposure_normalized_name: str = "",
@@ -359,6 +366,28 @@ def run_mr_analysis_from_form(
         max_candidates,
         trait_search_config,
     )
+    relation_context = None
+    if relation_id is not None:
+        with _write_connection(project_root) as connection:
+            initialize_extraction_schema(connection)
+            initialize_mr_schema(connection)
+            relation_context = _relation_context(connection, relation_id)
+        if relation_context is None:
+            raise ValueError(f"Relation not found: {relation_id}")
+
+        exposure_normalized_name = (
+            exposure_normalized_name
+            or relation_context.get("exposure_normalized_name")
+            or ""
+        )
+        outcome_normalized_name = (
+            outcome_normalized_name
+            or relation_context.get("outcome_normalized_name")
+            or ""
+        )
+        evidence_text = evidence_text or relation_context.get("evidence_text") or ""
+        exposure_text = exposure_text or relation_context.get("exposure_text") or ""
+        outcome_text = outcome_text or relation_context.get("outcome_text") or ""
 
     exposure = TraitMatchTarget(
         role="exposure",
@@ -379,20 +408,73 @@ def run_mr_analysis_from_form(
         and config.get("ai", {}).get("enabled")
     ):
         ai_client = create_ai_client(config)
-    result = run_mr_analysis(
-        exposure=exposure,
-        outcome=outcome,
-        search_client=client,
-        analysis_client=client if run_methods else None,
-        ai_client=ai_client,
-        config=config,
-        max_candidates=resolved_max_candidates,
-        max_results_per_query=max_results_per_query,
-        population=resolved_population,
-        use_cache=use_cache,
-        run_methods=run_methods,
-    )
-    return _mr_workflow_summary(result, client.last_allowance_headers)
+    if relation_id is None:
+        result = run_mr_analysis(
+            exposure=exposure,
+            outcome=outcome,
+            search_client=client,
+            analysis_client=client if run_methods else None,
+            ai_client=ai_client,
+            config=config,
+            max_candidates=resolved_max_candidates,
+            max_results_per_query=max_results_per_query,
+            population=resolved_population,
+            use_cache=use_cache,
+            run_methods=run_methods,
+        )
+    else:
+        with _write_connection(project_root) as connection:
+            initialize_extraction_schema(connection)
+            initialize_mr_schema(connection)
+            result = run_mr_analysis(
+                relation_id=relation_id,
+                connection=connection,
+                exposure=exposure,
+                outcome=outcome,
+                search_client=client,
+                analysis_client=client if run_methods else None,
+                ai_client=ai_client,
+                config=config,
+                max_candidates=resolved_max_candidates,
+                max_results_per_query=max_results_per_query,
+                population=resolved_population,
+                use_cache=use_cache,
+                persist=True,
+                run_methods=run_methods,
+            )
+    return {
+        **_mr_workflow_summary(result, client.last_allowance_headers),
+        "relation": relation_context,
+    }
+
+
+def mr_analysis_page_data(
+    project_root: Path,
+    *,
+    relation_id: int | None = None,
+) -> dict[str, Any]:
+    """Return optional relation context for the MR analysis form."""
+    relation = None
+    if relation_id is not None:
+        connection = _connect_existing(project_root)
+        if connection is not None:
+            try:
+                relation = _relation_context(connection, relation_id)
+            finally:
+                connection.close()
+    return {
+        "relation_id": relation_id if relation is not None else None,
+        "relation": relation,
+        "exposure_text": relation.get("exposure_text", "") if relation else "",
+        "outcome_text": relation.get("outcome_text", "") if relation else "",
+        "exposure_normalized_name": (
+            relation.get("exposure_normalized_name", "") if relation else ""
+        ),
+        "outcome_normalized_name": (
+            relation.get("outcome_normalized_name", "") if relation else ""
+        ),
+        "evidence_text": relation.get("evidence_text", "") if relation else "",
+    }
 
 
 def list_gwas_population_options(project_root: Path) -> list[str]:
@@ -532,6 +614,116 @@ def list_mr_runs(project_root: Path, *, limit: int = 50) -> list[dict[str, Any]]
         connection.close()
 
 
+def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
+    """Load one persisted MR run and its selected datasets/results."""
+    connection = _connect_existing(project_root)
+    if connection is None:
+        return None
+    try:
+        if not _table_exists(connection, "mr_runs"):
+            return None
+        run = _safe_fetchone(
+            connection,
+            """
+            SELECT
+                id, relation_id, status, failure_reason, failure_message,
+                config_json, started_at, finished_at, instrument_count,
+                harmonized_snp_count
+            FROM mr_runs
+            WHERE id = ?
+            """,
+            (run_id,),
+        )
+        if run is None:
+            return None
+
+        selections = _safe_fetchall(
+            connection,
+            """
+            SELECT
+                mr_gwas_dataset_selections.id,
+                mr_gwas_dataset_selections.role,
+                mr_gwas_dataset_selections.match_status,
+                mr_gwas_dataset_selections.confidence,
+                mr_gwas_dataset_selections.query_json,
+                mr_gwas_dataset_selections.ai_reasoning_summary,
+                gwas_datasets.provider,
+                gwas_datasets.provider_dataset_id,
+                gwas_datasets.trait_name,
+                gwas_datasets.population,
+                gwas_datasets.sample_size,
+                gwas_datasets.case_count,
+                gwas_datasets.control_count,
+                gwas_datasets.genome_build,
+                gwas_datasets.metadata_json
+            FROM mr_gwas_dataset_selections
+            JOIN gwas_datasets
+                ON gwas_datasets.id = mr_gwas_dataset_selections.gwas_dataset_id
+            WHERE mr_gwas_dataset_selections.mr_run_id = ?
+            ORDER BY mr_gwas_dataset_selections.role
+            """,
+            (run_id,),
+        )
+        instruments = _safe_fetchall(
+            connection,
+            """
+            SELECT
+                snp, effect_allele, other_allele, beta, standard_error,
+                p_value, effect_allele_frequency, clumping_status
+            FROM mr_instruments
+            WHERE mr_run_id = ?
+            ORDER BY p_value, snp
+            """,
+            (run_id,),
+        )
+        harmonized_snps = _safe_fetchall(
+            connection,
+            """
+            SELECT
+                snp, exposure_beta, exposure_standard_error, outcome_beta,
+                outcome_standard_error, effect_allele, other_allele,
+                harmonization_status, remove_reason
+            FROM mr_harmonized_snps
+            WHERE mr_run_id = ?
+            ORDER BY harmonization_status DESC, snp
+            """,
+            (run_id,),
+        )
+        results = _safe_fetchall(
+            connection,
+            """
+            SELECT
+                method_name, estimate, standard_error, p_value,
+                snp_count, diagnostics_json, created_at
+            FROM mr_results
+            WHERE mr_run_id = ?
+            ORDER BY method_name
+            """,
+            (run_id,),
+        )
+
+        harmonized = [_row_dict(row) for row in harmonized_snps]
+        removed = [
+            row for row in harmonized if row.get("harmonization_status") != "retained"
+        ]
+        return {
+            "run": {
+                **_row_dict(run),
+                "config": _json_loads_mapping(run["config_json"]),
+            },
+            "relation": _relation_context(connection, int(run["relation_id"])),
+            "selections": [_selection_detail(row) for row in selections],
+            "instruments": [_row_dict(row) for row in instruments],
+            "harmonized_snps": harmonized,
+            "retained_harmonized_count": len(harmonized) - len(removed),
+            "removed_harmonized_count": len(removed),
+            "removed_reasons": _removed_reason_counts_from_rows(removed),
+            "results": [_mr_result_detail(row) for row in results],
+        }
+    finally:
+        connection.close()
+
+
 def normalization_page_data(
     project_root: Path,
     *,
@@ -600,6 +792,101 @@ def list_relations(
         return [_row_dict(row) for row in rows]
     finally:
         connection.close()
+
+
+def _relation_context(
+    connection: sqlite3.Connection,
+    relation_id: int,
+) -> dict[str, Any] | None:
+    if not _table_exists(connection, "exposure_outcome_relations"):
+        return None
+    row = _safe_fetchone(
+        connection,
+        """
+        SELECT
+            exposure_outcome_relations.id,
+            exposure_outcome_relations.extraction_run_id,
+            exposure_outcome_relations.confidence,
+            exposure_outcome_relations.effect_sign,
+            exposure_outcome_relations.status,
+            exposure.id AS exposure_entity_id,
+            exposure.entity_text AS exposure_text,
+            outcome.id AS outcome_entity_id,
+            outcome.entity_text AS outcome_text,
+            relation_evidence.evidence_text,
+            literature_records.title,
+            literature_sections.section_title,
+            (
+                SELECT entity_normalizations.normalized_name
+                FROM entity_normalizations
+                WHERE entity_normalizations.entity_id = exposure.id
+                  AND entity_normalizations.normalized_name IS NOT NULL
+                  AND TRIM(entity_normalizations.normalized_name) != ''
+                ORDER BY entity_normalizations.id DESC
+                LIMIT 1
+            ) AS exposure_normalized_name,
+            (
+                SELECT entity_normalizations.normalized_name
+                FROM entity_normalizations
+                WHERE entity_normalizations.entity_id = outcome.id
+                  AND entity_normalizations.normalized_name IS NOT NULL
+                  AND TRIM(entity_normalizations.normalized_name) != ''
+                ORDER BY entity_normalizations.id DESC
+                LIMIT 1
+            ) AS outcome_normalized_name
+        FROM exposure_outcome_relations
+        JOIN extracted_entities AS exposure
+            ON exposure.id = exposure_outcome_relations.exposure_entity_id
+        JOIN extracted_entities AS outcome
+            ON outcome.id = exposure_outcome_relations.outcome_entity_id
+        LEFT JOIN relation_evidence
+            ON relation_evidence.relation_id = exposure_outcome_relations.id
+        LEFT JOIN literature_sections
+            ON literature_sections.id = relation_evidence.section_id
+        LEFT JOIN literature_records
+            ON literature_records.id = literature_sections.literature_id
+        WHERE exposure_outcome_relations.id = ?
+        ORDER BY relation_evidence.id
+        LIMIT 1
+        """,
+        (relation_id,),
+    )
+    return _row_dict(row) if row is not None else None
+
+
+def _selection_detail(row: sqlite3.Row) -> dict[str, Any]:
+    selection = _row_dict(row)
+    return {
+        **selection,
+        "query": _json_loads_mapping(selection.pop("query_json", "")),
+        "metadata": _json_loads_mapping(selection.pop("metadata_json", "")),
+    }
+
+
+def _mr_result_detail(row: sqlite3.Row) -> dict[str, Any]:
+    result = _row_dict(row)
+    return {
+        **result,
+        "diagnostics": _json_loads_mapping(result.pop("diagnostics_json", "")),
+    }
+
+
+def _json_loads_mapping(value: str | None) -> dict[str, Any]:
+    if not value:
+        return {}
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _removed_reason_counts_from_rows(removed_snps: list[dict[str, Any]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for snp in removed_snps:
+        reason = snp.get("remove_reason") or "unknown"
+        counts[reason] = counts.get(reason, 0) + 1
+    return counts
 
 
 def config_page_data(project_root: Path) -> dict[str, Any]:

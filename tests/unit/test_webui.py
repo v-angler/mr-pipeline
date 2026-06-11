@@ -6,7 +6,21 @@ from pathlib import Path
 
 import httpx
 
+from exposure_outcome.database import (
+    create_extraction_run,
+    initialize_extraction_schema,
+    store_extraction_results,
+)
+from exposure_outcome.models import (
+    ExtractedEntity,
+    ExtractionResult,
+    ExposureOutcomeRelation,
+    RelationEvidence,
+    TextUnit,
+)
+from lit_mining.models import LiteratureRecord, LiteratureSection
 from mr_analysis import GWASDataset, initialize_mr_schema, upsert_gwas_dataset
+from storage.literature import initialize_literature_schema, upsert_literature_record
 import webui.services as webui_services
 from webui.app import create_app
 from webui.services import dashboard_data, database_page_data
@@ -223,6 +237,97 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
     asyncio.run(submit_form())
 
 
+def test_webui_mr_analysis_prefills_relation_context(tmp_path):
+    relation_id = _write_relation_database(tmp_path)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get(f"/mr-analysis?relation_id={relation_id}")
+            assert response.status_code == 200
+            assert f'name="relation_id" value="{relation_id}"' in response.text
+            assert 'name="exposure_text" value="Gut microbiota"' in response.text
+            assert 'name="outcome_text" value="serum urate"' in response.text
+            assert "Gut microbiota affects serum urate." in response.text
+            assert "Running MR from relation" in response.text
+
+    asyncio.run(request_page())
+
+
+def test_webui_relation_based_mr_persists_and_renders_detail(tmp_path, monkeypatch):
+    relation_id = _write_relation_database(tmp_path)
+    fake_client = FakeOpenGWASClient(
+        {
+            "Gut microbiota": [
+                GWASDataset(
+                    provider="opengwas",
+                    provider_dataset_id="ieu-a-1",
+                    trait_name="Gut microbiota",
+                    population="European",
+                    sample_size=1000,
+                )
+            ],
+            "serum urate": [
+                GWASDataset(
+                    provider="opengwas",
+                    provider_dataset_id="ieu-b-5137",
+                    trait_name="serum urate",
+                    population="European",
+                    sample_size=440466,
+                )
+            ],
+        }
+    )
+    monkeypatch.setattr(
+        webui_services.OpenGWASClient,
+        "from_config",
+        staticmethod(lambda config, project_root: fake_client),
+    )
+
+    result = webui_services.run_mr_analysis_from_form(
+        tmp_path,
+        relation_id=relation_id,
+        exposure_text="",
+        outcome_text="",
+        dataset_pair_strategy="top_ranked_pair",
+        use_cache=True,
+    )
+
+    assert result["mr_run_id"] is not None
+    detail = webui_services.mr_run_detail(tmp_path, result["mr_run_id"])
+    assert detail is not None
+    assert detail["run"]["relation_id"] == relation_id
+    assert [selection["provider_dataset_id"] for selection in detail["selections"]] == [
+        "ieu-a-1",
+        "ieu-b-5137",
+    ]
+
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_pages():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            detail_response = await client.get(f"/mr-runs/{result['mr_run_id']}")
+            assert detail_response.status_code == 200
+            assert "MR Run" in detail_response.text
+            assert "ieu-a-1" in detail_response.text
+            assert "ieu-b-5137" in detail_response.text
+            assert f"/mr-analysis?relation_id={relation_id}" in detail_response.text
+
+            runs_response = await client.get("/runs")
+            assert f'/mr-runs/{result["mr_run_id"]}' in runs_response.text
+
+            relations_response = await client.get("/relations")
+            assert f"/mr-analysis?relation_id={relation_id}" in relations_response.text
+
+    asyncio.run(request_pages())
+
+
 def _write_config(project_root: Path) -> Path:
     config_dir = project_root / "config"
     config_dir.mkdir()
@@ -248,6 +353,90 @@ literature:
         encoding="utf-8",
     )
     return database_path
+
+
+def _write_relation_database(project_root: Path) -> int:
+    database_path = _write_config(project_root)
+    database_path.parent.mkdir(parents=True)
+    connection = sqlite3.connect(database_path)
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_literature_schema(connection)
+    initialize_extraction_schema(connection)
+    initialize_mr_schema(connection)
+
+    literature_id = upsert_literature_record(
+        connection,
+        LiteratureRecord(
+            pmid="1",
+            pmcid=None,
+            doi=None,
+            title="Article 1",
+            available_text_level="abstract",
+            source_database="pubmed",
+            sections=[
+                LiteratureSection(
+                    title="Abstract",
+                    text="Gut microbiota affects serum urate.",
+                    order=1,
+                    section_type="abstract",
+                )
+            ],
+        ),
+    )
+    section_id = connection.execute(
+        "SELECT id FROM literature_sections WHERE literature_id = ?",
+        (literature_id,),
+    ).fetchone()[0]
+    text_unit = TextUnit(
+        literature_id=literature_id,
+        section_id=section_id,
+        label="Article 1: Abstract",
+        text="Gut microbiota affects serum urate.",
+    )
+    exposure = ExtractedEntity(
+        entity_text="Gut microbiota",
+        start_offset=0,
+        end_offset=14,
+        confidence=0.9,
+        text_unit=text_unit,
+    )
+    outcome = ExtractedEntity(
+        entity_text="serum urate",
+        start_offset=23,
+        end_offset=34,
+        confidence=0.9,
+        text_unit=text_unit,
+    )
+    relation = ExposureOutcomeRelation(
+        exposure=exposure,
+        outcome=outcome,
+        confidence=0.8,
+        status="candidate",
+    )
+    run_id = create_extraction_run(connection, method_type="fake", record_count=1)
+    store_extraction_results(
+        connection,
+        run_id,
+        ExtractionResult(
+            run_id=run_id,
+            entities=[exposure, outcome],
+            relations=[relation],
+            evidence=[
+                RelationEvidence(
+                    relation=relation,
+                    text_unit=text_unit,
+                    evidence_text="Gut microbiota affects serum urate.",
+                    start_offset=0,
+                    end_offset=35,
+                )
+            ],
+        ),
+    )
+    relation_id = connection.execute(
+        "SELECT id FROM exposure_outcome_relations"
+    ).fetchone()[0]
+    connection.close()
+    return int(relation_id)
 
 
 def _fake_trait_match(entity_text: str, dataset_id: str, trait_name: str) -> dict:
@@ -291,3 +480,19 @@ def _fake_trait_match(entity_text: str, dataset_id: str, trait_name: str) -> dic
             }
         ],
     }
+
+
+class FakeOpenGWASClient:
+    def __init__(self, results_by_query):
+        self.results_by_query = results_by_query
+        self.last_allowance_headers = {}
+
+    def search_traits(
+        self,
+        query,
+        *,
+        max_results=20,
+        population=None,
+        use_cache=True,
+    ):
+        return self.results_by_query.get(query, [])[:max_results]

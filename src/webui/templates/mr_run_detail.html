@@ -1,0 +1,250 @@
+{% extends "base.html" %}
+{% block title %}MR Run #{{ run_id }} · MR Pipeline{% endblock %}
+
+{% block content %}
+{% if not detail %}
+  <section class="page-heading">
+    <div>
+      <h1>MR Run #{{ run_id }}</h1>
+      <p>No persisted MR run found.</p>
+    </div>
+  </section>
+{% else %}
+  {% set run = detail.run %}
+  <section class="page-heading">
+    <div>
+      <h1>MR Run #{{ run.id }}</h1>
+      <p>
+        Relation #{{ run.relation_id }}
+        {% if run.started_at %} · started {{ run.started_at }}{% endif %}
+      </p>
+    </div>
+    <span class="status-pill compact">{{ run.status }}</span>
+  </section>
+
+  {% if run.failure_reason %}
+    <div class="notice error">
+      {{ run.failure_reason }}{% if run.failure_message %}: {{ run.failure_message }}{% endif %}
+    </div>
+  {% endif %}
+
+  <section class="metrics-grid compact-grid">
+    <div class="metric"><span>Instruments</span><strong>{{ run.instrument_count }}</strong></div>
+    <div class="metric"><span>Retained SNPs</span><strong>{{ run.harmonized_snp_count }}</strong></div>
+    <div class="metric"><span>MR Results</span><strong>{{ detail.results|length }}</strong></div>
+  </section>
+
+  {% if detail.relation %}
+    <section>
+      <div class="section-title">
+        <h2>Relation</h2>
+        <a href="/mr-analysis?relation_id={{ run.relation_id }}">Run again</a>
+      </div>
+      <article class="record-block">
+        <div class="form-row">
+          <div>
+            <div class="label">Exposure</div>
+            <p>{{ detail.relation.exposure_text }}</p>
+          </div>
+          <div>
+            <div class="label">Outcome</div>
+            <p>{{ detail.relation.outcome_text }}</p>
+          </div>
+          <div>
+            <div class="label">Sign</div>
+            <p>{{ detail.relation.effect_sign or "NA" }}</p>
+          </div>
+          <div>
+            <div class="label">Confidence</div>
+            <p>{{ "%.2f"|format(detail.relation.confidence) }}</p>
+          </div>
+        </div>
+        {% if detail.relation.title %}
+          <p class="meta">{{ detail.relation.title }}{% if detail.relation.section_title %}: {{ detail.relation.section_title }}{% endif %}</p>
+        {% endif %}
+        {% if detail.relation.evidence_text %}
+          <div class="label">Evidence</div>
+          <p>{{ detail.relation.evidence_text }}</p>
+        {% endif %}
+      </article>
+    </section>
+  {% endif %}
+
+  <section>
+    <div class="section-title"><h2>GWAS Dataset Pair</h2></div>
+    {% if detail.selections %}
+      <table>
+        <thead>
+          <tr>
+            <th>Role</th>
+            <th>Dataset</th>
+            <th>Trait</th>
+            <th>Population</th>
+            <th>N</th>
+            <th>Status</th>
+            <th>Confidence</th>
+            <th>Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for selection in detail.selections %}
+            <tr>
+              <td>{{ selection.role }}</td>
+              <td>{{ selection.provider_dataset_id }}</td>
+              <td>{{ selection.trait_name }}</td>
+              <td>{{ selection.population or "NA" }}</td>
+              <td>{{ selection.sample_size or "NA" }}</td>
+              <td>{{ selection.match_status }}</td>
+              <td>{% if selection.confidence is not none %}{{ "%.2f"|format(selection.confidence) }}{% else %}NA{% endif %}</td>
+              <td>
+                {% if selection.ai_reasoning_summary %}
+                  {{ selection.ai_reasoning_summary }}
+                {% elif selection.query.reasons %}
+                  {{ selection.query.reasons|join("; ") }}
+                {% else %}
+                  NA
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No GWAS dataset selections were stored for this run.</p>
+    {% endif %}
+  </section>
+
+  <section>
+    <div class="section-title"><h2>MR Results</h2></div>
+    {% if detail.results %}
+      <table>
+        <thead>
+          <tr>
+            <th>Method</th>
+            <th>Estimate</th>
+            <th>SE</th>
+            <th>P value</th>
+            <th>SNPs</th>
+            <th>Diagnostics</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for result in detail.results %}
+            <tr>
+              <td>{{ result.method_name }}</td>
+              <td>{{ "%.6g"|format(result.estimate) }}</td>
+              <td>{{ "%.6g"|format(result.standard_error) }}</td>
+              <td>{{ "%.3g"|format(result.p_value) }}</td>
+              <td>{{ result.snp_count }}</td>
+              <td>
+                {% for key, value in result.diagnostics.items() %}
+                  <div>{{ key }}={{ value }}</div>
+                {% endfor %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No MR method results were stored for this run.</p>
+    {% endif %}
+  </section>
+
+  <section>
+    <div class="section-title"><h2>Harmonization</h2></div>
+    <div class="metrics-grid compact-grid">
+      <div class="metric retained-snp-summary"><span>Retained SNPs</span><strong>{{ detail.retained_harmonized_count }}</strong></div>
+      <div class="metric"><span>Removed SNPs</span><strong>{{ detail.removed_harmonized_count }}</strong></div>
+      <div class="metric"><span>Stored Instruments</span><strong>{{ detail.instruments|length }}</strong></div>
+    </div>
+    {% if detail.removed_reasons %}
+      <table>
+        <thead>
+          <tr>
+            <th>Removed reason</th>
+            <th>Count</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for reason, count in detail.removed_reasons.items() %}
+            <tr>
+              <td>{{ reason }}</td>
+              <td>{{ count }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+  </section>
+
+  <section>
+    <div class="section-title"><h2>Instruments</h2></div>
+    {% if detail.instruments %}
+      <table>
+        <thead>
+          <tr>
+            <th>SNP</th>
+            <th>EA</th>
+            <th>OA</th>
+            <th>Beta</th>
+            <th>SE</th>
+            <th>P value</th>
+            <th>EAF</th>
+            <th>Clumping</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for snp in detail.instruments %}
+            <tr>
+              <td>{{ snp.snp }}</td>
+              <td>{{ snp.effect_allele }}</td>
+              <td>{{ snp.other_allele }}</td>
+              <td>{{ "%.6g"|format(snp.beta) }}</td>
+              <td>{{ "%.6g"|format(snp.standard_error) }}</td>
+              <td>{{ "%.3g"|format(snp.p_value) }}</td>
+              <td>{% if snp.effect_allele_frequency is not none %}{{ "%.3g"|format(snp.effect_allele_frequency) }}{% else %}NA{% endif %}</td>
+              <td>{{ snp.clumping_status }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No exposure instruments were stored.</p>
+    {% endif %}
+  </section>
+
+  <section>
+    <div class="section-title"><h2>Harmonized SNPs</h2></div>
+    {% if detail.harmonized_snps %}
+      <table>
+        <thead>
+          <tr>
+            <th>SNP</th>
+            <th>Exposure beta</th>
+            <th>Outcome beta</th>
+            <th>EA</th>
+            <th>OA</th>
+            <th>Status</th>
+            <th>Remove reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for snp in detail.harmonized_snps %}
+            <tr>
+              <td>{{ snp.snp }}</td>
+              <td>{{ "%.6g"|format(snp.exposure_beta) }}</td>
+              <td>{{ "%.6g"|format(snp.outcome_beta) }}</td>
+              <td>{{ snp.effect_allele }}</td>
+              <td>{{ snp.other_allele }}</td>
+              <td>{{ snp.harmonization_status }}</td>
+              <td>{{ snp.remove_reason or "" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No harmonized SNPs were stored.</p>
+    {% endif %}
+  </section>
+{% endif %}
+{% endblock %}

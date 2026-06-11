@@ -31,6 +31,7 @@
         <th>Sign</th>
         <th>Confidence</th>
         <th>Evidence</th>
+        <th>MR</th>
       </tr>
     </thead>
     <tbody>
@@ -43,6 +44,7 @@
           <td>{{ relation.effect_sign }}</td>
           <td>{{ "%.2f"|format(relation.confidence) }}</td>
           <td>{{ relation.evidence_text or "" }}</td>
+          <td><a href="/mr-analysis?relation_id={{ relation.id }}">Run MR</a></td>
         </tr>
       {% endfor %}
     </tbody>
@@ -51,4 +53,3 @@
   <p class="empty">No relations.</p>
 {% endif %}
 {% endblock %}
-

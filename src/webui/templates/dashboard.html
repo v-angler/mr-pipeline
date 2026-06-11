@@ -107,7 +107,7 @@
         <tbody>
           {% for run in recent_mr_runs %}
             <tr>
-              <td>{{ run.id }}</td>
+              <td><a href="/mr-runs/{{ run.id }}">{{ run.id }}</a></td>
               <td><span class="status-pill compact">{{ run.status }}</span></td>
               <td>{{ run.instrument_count }}</td>
               <td>{{ run.harmonized_snp_count }}</td>
