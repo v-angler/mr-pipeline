@@ -126,7 +126,8 @@ gwas:
   cache_api_responses: true
   cache_dir: .cache/mr-pipeline/opengwas
   trait_search:
-    max_refinement_rounds: 2
+    max_refinement_rounds: 3
+    max_generated_queries: 5
     max_candidates_per_query: 20
     scoring:
       exact_match: 100.0

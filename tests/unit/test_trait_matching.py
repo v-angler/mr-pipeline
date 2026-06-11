@@ -130,6 +130,20 @@ def test_score_gwas_trait_candidate_uses_population_and_sample_size():
     assert "sample size available" in candidate.reasons
 
 
+def test_score_gwas_trait_candidate_does_not_match_short_substrings():
+    target = TraitMatchTarget(role="outcome", entity_text="uric acid production")
+
+    candidate = score_gwas_trait_candidate(
+        target,
+        _dataset("prot-c-3043_49_2", "ON", 100000),
+        query="uric acid production",
+    )
+
+    assert candidate.match_status == "weak_candidate"
+    assert candidate.score < 50
+    assert not any("substring trait match" in reason for reason in candidate.reasons)
+
+
 def test_score_gwas_trait_candidate_uses_configured_weights():
     target = TraitMatchTarget(role="outcome", entity_text="serum urate")
 

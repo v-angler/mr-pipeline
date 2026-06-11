@@ -31,13 +31,19 @@ from .preparation import (
     harmonize_snp_associations,
     retained_harmonized_snps,
 )
+from .query_generation import (
+    GWASTraitQueryPlan,
+    generate_gwas_trait_query_plan,
+    query_plan_to_dict,
+    refine_gwas_trait_query_plan,
+)
 from .trait_matching import (
     GWASTraitCandidate,
+    GWASTraitQuerySearch,
     GWASTraitSelection,
     TraitMatchTarget,
     TraitSearchClient,
-    find_gwas_trait_candidates,
-    generate_trait_queries,
+    find_gwas_trait_candidates_with_trace,
     select_gwas_trait_candidate,
 )
 
@@ -52,6 +58,10 @@ class MRWorkflowTraitMatch:
     queries: list[str]
     candidates: list[GWASTraitCandidate] = field(default_factory=list)
     selection: GWASTraitSelection | None = None
+    query_generation: GWASTraitQueryPlan | None = None
+    query_refinements: list[GWASTraitQueryPlan] = field(default_factory=list)
+    query_searches: list["MRWorkflowQuerySearch"] = field(default_factory=list)
+    selection_attempts: list[GWASTraitSelection] = field(default_factory=list)
 
     @property
     def selected_candidate(self) -> GWASTraitCandidate | None:
@@ -63,6 +73,16 @@ class MRWorkflowTraitMatch:
                 return self.selection.candidate
             return None
         return self.candidates[0] if self.candidates else None
+
+
+@dataclass
+class MRWorkflowQuerySearch:
+    """Trace of one OpenGWAS query search inside MR trait matching."""
+
+    query: str
+    stage: str
+    refinement_round: int | None = None
+    candidates: list[GWASTraitCandidate] = field(default_factory=list)
 
 
 @dataclass
@@ -187,25 +207,137 @@ def _match_trait(
     config: dict[str, Any],
     ai_client: AIClient | None,
 ) -> MRWorkflowTraitMatch:
-    candidates = find_gwas_trait_candidates(
+    query_generation = generate_gwas_trait_query_plan(
+        target,
+        config=config,
+        ai_client=ai_client,
+    )
+    queries = query_generation.search_queries
+    candidates, query_searches = _search_trait_queries(
         target,
         search_client,
+        queries=queries,
+        stage="initial",
+        refinement_round=None,
         max_candidates=max_candidates,
         max_results_per_query=max_results_per_query,
         population=population,
         use_cache=use_cache,
         config=config,
     )
-    return MRWorkflowTraitMatch(
-        target=target,
-        queries=generate_trait_queries(target),
-        candidates=candidates,
-        selection=select_gwas_trait_candidate(
+    selection = select_gwas_trait_candidate(
+        target,
+        candidates,
+        config=config,
+        ai_client=ai_client,
+    )
+    selection_attempts = [selection]
+    refinements = []
+    max_refinement_rounds = _max_refinement_rounds(config)
+    for refinement_round in range(1, max_refinement_rounds + 1):
+        if not _should_refine_trait_match(candidates, selection):
+            break
+
+        refinement = refine_gwas_trait_query_plan(
+            target,
+            previous_queries=queries,
+            candidates=candidates,
+            selection=selection,
+            refinement_round=refinement_round,
+            config=config,
+            ai_client=ai_client,
+        )
+        if refinement is None:
+            break
+        refinements.append(refinement)
+
+        new_queries = _new_queries(refinement.search_queries, queries)
+        if not new_queries:
+            break
+
+        queries.extend(new_queries)
+        refined_candidates, refined_searches = _search_trait_queries(
+            target,
+            search_client,
+            queries=new_queries,
+            stage="refinement",
+            refinement_round=refinement_round,
+            max_candidates=max_candidates,
+            max_results_per_query=max_results_per_query,
+            population=population,
+            use_cache=use_cache,
+            config=config,
+        )
+        query_searches.extend(refined_searches)
+        candidates = _merge_trait_candidates(
+            candidates,
+            refined_candidates,
+            max_candidates=max_candidates,
+        )
+        selection = select_gwas_trait_candidate(
             target,
             candidates,
             config=config,
             ai_client=ai_client,
-        ),
+        )
+        selection_attempts.append(selection)
+
+    return MRWorkflowTraitMatch(
+        target=target,
+        queries=queries,
+        candidates=candidates,
+        selection=selection,
+        query_generation=query_generation,
+        query_refinements=refinements,
+        query_searches=query_searches,
+        selection_attempts=selection_attempts,
+    )
+
+
+def _search_trait_queries(
+    target: TraitMatchTarget,
+    search_client: TraitSearchClient,
+    *,
+    queries: list[str],
+    stage: str,
+    refinement_round: int | None,
+    max_candidates: int | None,
+    max_results_per_query: int | None,
+    population: str | None,
+    use_cache: bool,
+    config: dict[str, Any],
+) -> tuple[list[GWASTraitCandidate], list[MRWorkflowQuerySearch]]:
+    candidates, query_searches = find_gwas_trait_candidates_with_trace(
+        target,
+        search_client,
+        queries=queries,
+        max_candidates=max_candidates,
+        max_results_per_query=max_results_per_query,
+        population=population,
+        use_cache=use_cache,
+        config=config,
+    )
+    return candidates, [
+        _workflow_query_search(
+            query_search,
+            stage=stage,
+            refinement_round=refinement_round,
+        )
+        for query_search in query_searches
+    ]
+
+
+def _workflow_query_search(
+    query_search: GWASTraitQuerySearch,
+    *,
+    stage: str,
+    refinement_round: int | None,
+) -> MRWorkflowQuerySearch:
+    return MRWorkflowQuerySearch(
+        query=query_search.query,
+        stage=stage,
+        refinement_round=refinement_round,
+        candidates=query_search.candidates,
     )
 
 
@@ -238,6 +370,19 @@ def _persist_selected_candidate(
             ),
             query={
                 "queries": match.queries,
+                "query_generation": query_plan_to_dict(match.query_generation),
+                "query_refinements": [
+                    query_plan_to_dict(refinement)
+                    for refinement in match.query_refinements
+                ],
+                "query_searches": [
+                    query_search_to_dict(query_search)
+                    for query_search in match.query_searches
+                ],
+                "selection_attempts": [
+                    selection_to_dict(selection)
+                    for selection in match.selection_attempts
+                ],
                 "selected_query": selected_candidate.query,
                 "score": selected_candidate.score,
                 "reasons": selected_candidate.reasons,
@@ -271,6 +416,56 @@ def _persist_selected_candidate(
     )
 
 
+def query_search_to_dict(query_search: MRWorkflowQuerySearch) -> dict[str, Any]:
+    """Convert one query search trace to JSON-safe metadata."""
+    return {
+        "query": query_search.query,
+        "stage": query_search.stage,
+        "refinement_round": query_search.refinement_round,
+        "candidate_count": len(query_search.candidates),
+        "top_candidates": [
+            candidate_to_dict(candidate)
+            for candidate in query_search.candidates[:5]
+        ],
+    }
+
+
+def selection_to_dict(selection: GWASTraitSelection) -> dict[str, Any]:
+    """Convert one trait selection attempt to JSON-safe metadata."""
+    return {
+        "match_status": selection.match_status,
+        "selection_method": selection.selection_method,
+        "confidence": selection.confidence,
+        "reasoning_summary": selection.reasoning_summary,
+        "preferred_reasoning_summary": selection.preferred_reasoning_summary,
+        "accepted_candidate_ids": [
+            candidate.dataset.provider_dataset_id
+            for candidate in selection.accepted_candidates
+        ],
+        "preferred_candidate_id": (
+            selection.candidate.dataset.provider_dataset_id
+            if selection.candidate
+            else None
+        ),
+        "rejected_candidate_ids": selection.rejected_candidate_ids,
+        "retry_queries": selection.retry_queries,
+    }
+
+
+def candidate_to_dict(candidate: GWASTraitCandidate) -> dict[str, Any]:
+    """Convert one GWAS trait candidate to JSON-safe metadata."""
+    return {
+        "provider_dataset_id": candidate.dataset.provider_dataset_id,
+        "trait_name": candidate.dataset.trait_name,
+        "population": candidate.dataset.population,
+        "sample_size": candidate.dataset.sample_size,
+        "query": candidate.query,
+        "score": candidate.score,
+        "match_status": candidate.match_status,
+        "reasons": candidate.reasons,
+    }
+
+
 def _final_selection_status(candidate: GWASTraitCandidate) -> str:
     return "selected" if candidate.match_status == "candidate" else "uncertain"
 
@@ -288,6 +483,80 @@ def _trait_matching_status(
     if exposure_match.candidates or outcome_match.candidates:
         return "no_trait_match"
     return "missing_trait_candidates"
+
+
+def _max_refinement_rounds(config: dict[str, Any]) -> int:
+    raw_value = (
+        config.get("gwas", {})
+        .get("trait_search", {})
+        .get("max_refinement_rounds", 0)
+    )
+    try:
+        return max(0, int(raw_value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _should_refine_trait_match(
+    candidates: list[GWASTraitCandidate],
+    selection: GWASTraitSelection | None,
+) -> bool:
+    if not candidates:
+        return True
+    return selection is not None and selection.match_status in {
+        "no_match",
+        "uncertain",
+    }
+
+
+def _new_queries(
+    candidate_queries: list[str],
+    previous_queries: list[str],
+) -> list[str]:
+    previous = {_normalize_query(query) for query in previous_queries}
+    result = []
+    for query in candidate_queries:
+        normalized = _normalize_query(query)
+        if normalized and normalized not in previous:
+            result.append(query)
+            previous.add(normalized)
+    return result
+
+
+def _merge_trait_candidates(
+    existing_candidates: list[GWASTraitCandidate],
+    new_candidates: list[GWASTraitCandidate],
+    *,
+    max_candidates: int | None,
+) -> list[GWASTraitCandidate]:
+    candidates_by_dataset_id = {
+        candidate.dataset.provider_dataset_id: candidate
+        for candidate in existing_candidates
+    }
+    for candidate in new_candidates:
+        current = candidates_by_dataset_id.get(candidate.dataset.provider_dataset_id)
+        if current is None or _candidate_sort_key(candidate) > _candidate_sort_key(
+            current
+        ):
+            candidates_by_dataset_id[candidate.dataset.provider_dataset_id] = candidate
+
+    candidates = list(candidates_by_dataset_id.values())
+    candidates.sort(key=_candidate_sort_key, reverse=True)
+    if max_candidates is None or max_candidates <= 0:
+        return candidates
+    return candidates[:max_candidates]
+
+
+def _candidate_sort_key(candidate: GWASTraitCandidate) -> tuple[float, int, str]:
+    return (
+        candidate.score,
+        candidate.dataset.sample_size or 0,
+        candidate.dataset.trait_name.lower(),
+    )
+
+
+def _normalize_query(value: str) -> str:
+    return " ".join(value.lower().strip().split())
 
 
 def _has_uncertain_selection(match: MRWorkflowTraitMatch) -> bool:

@@ -118,6 +118,33 @@ def test_open_gwas_client_searches_cached_trait_metadata(tmp_path):
     assert results[0].trait_name == "Serum urate levels"
 
 
+def test_open_gwas_client_does_not_rank_short_substring_matches(tmp_path):
+    cache = OpenGWASCache(tmp_path)
+    cache.write_json(
+        "gwasinfo",
+        {"scope": "all"},
+        [
+            {
+                "id": "prot-c-3043_49_2",
+                "trait": "ON",
+                "population": "European",
+                "sample_size": 100000,
+            },
+            {
+                "id": "ebi-a-1",
+                "trait": "Serum uric acid levels",
+                "population": "European",
+                "sample_size": 200000,
+            },
+        ],
+    )
+    client = OpenGWASClient(cache=cache, session=FakeSession([]))
+
+    results = client.search_traits("uric acid production", population="EUR")
+
+    assert [result.provider_dataset_id for result in results] == ["ebi-a-1"]
+
+
 def test_open_gwas_client_from_config_can_disable_api_response_cache(tmp_path):
     cache_dir = tmp_path / "opengwas-cache"
     client = OpenGWASClient.from_config(

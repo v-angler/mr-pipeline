@@ -131,7 +131,7 @@ def main() -> None:
     print("MR ANALYSIS WORKFLOW PROBE")
     print(f"  population: {population or 'NA'}")
     print(f"  cache: {'refresh' if args.refresh_cache else 'use when available'}")
-    print(f"  ai_trait_reviewer: {args.use_ai}")
+    print(f"  ai_workflow_steps: {args.use_ai}")
     print(f"  run_methods: {not args.trait_only}")
     print("\nTARGETS")
     _print_target("exposure", exposure)
@@ -231,6 +231,63 @@ def _print_trait_match(label: str, match) -> None:
     print(f"  {label} queries:")
     for index, query in enumerate(match.queries, start=1):
         print(f"    {index}. {query}")
+    if match.query_generation and match.query_generation.generation_method != "rules":
+        print(
+            f"  {label} query generation: "
+            f"{match.query_generation.generation_method} "
+            f"confidence={match.query_generation.confidence}"
+        )
+        if match.query_generation.reasoning_summary:
+            print(f"    reasoning: {match.query_generation.reasoning_summary}")
+    if match.query_refinements:
+        print(f"  {label} query refinements:")
+        for refinement in match.query_refinements:
+            print(
+                f"    round={refinement.refinement_round} "
+                f"method={refinement.generation_method} "
+                f"confidence={refinement.confidence} "
+                f"queries={', '.join(refinement.search_queries) or 'none'}"
+            )
+            if refinement.reasoning_summary:
+                print(f"      reasoning: {refinement.reasoning_summary}")
+    if match.query_searches:
+        print(f"  {label} search results by query:")
+        for search in match.query_searches:
+            stage = search.stage
+            if search.refinement_round is not None:
+                stage = f"{stage} {search.refinement_round}"
+            top = search.candidates[0] if search.candidates else None
+            if top is None:
+                top_text = "top=none"
+            else:
+                top_text = (
+                    f"top={top.dataset.provider_dataset_id} "
+                    f"{top.dataset.trait_name} score={top.score:.2f}"
+                )
+            print(
+                f"    {stage}: query={search.query} "
+                f"candidates={len(search.candidates)} {top_text}"
+            )
+    if len(match.selection_attempts) > 1:
+        print(f"  {label} review rounds:")
+        for index, attempt in enumerate(match.selection_attempts, start=1):
+            preferred_id = (
+                attempt.candidate.dataset.provider_dataset_id
+                if attempt.candidate
+                else "none"
+            )
+            retry_text = (
+                ", ".join(attempt.retry_queries)
+                if attempt.retry_queries
+                else "none"
+            )
+            print(
+                f"    {index}. status={attempt.match_status} "
+                f"method={attempt.selection_method} "
+                f"confidence={attempt.confidence} "
+                f"preferred={preferred_id} "
+                f"retry_queries={retry_text}"
+            )
 
     selected = match.selected_candidate
     if match.selection:

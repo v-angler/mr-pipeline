@@ -46,21 +46,36 @@ from .preparation import (
     harmonize_snp_associations,
     retained_harmonized_snps,
 )
+from .query_generation import (
+    GWASTraitQueryPlan,
+    generate_gwas_trait_query_plan,
+    query_plan_to_dict,
+    refine_gwas_trait_query_plan,
+)
 from .trait_matching import (
     GWASTraitCandidate,
+    GWASTraitQuerySearch,
     GWASTraitSelection,
     TraitMatchTarget,
     find_gwas_trait_candidates,
+    find_gwas_trait_candidates_with_trace,
     generate_trait_queries,
     score_gwas_trait_candidate,
     select_gwas_trait_candidate,
 )
 from .trait_reviewer import review_gwas_trait_candidates
-from .workflow import MRWorkflowResult, MRWorkflowTraitMatch, run_mr_analysis
+from .workflow import (
+    MRWorkflowQuerySearch,
+    MRWorkflowResult,
+    MRWorkflowTraitMatch,
+    run_mr_analysis,
+)
 
 __all__ = [
     "GWASDataset",
     "GWASTraitCandidate",
+    "GWASTraitQueryPlan",
+    "GWASTraitQuerySearch",
     "GWASTraitSelection",
     "GWASSNPAssociation",
     "MRGWASDatasetSelection",
@@ -70,6 +85,7 @@ __all__ = [
     "MRPreparationClient",
     "MRResult",
     "MRRun",
+    "MRWorkflowQuerySearch",
     "MRWorkflowResult",
     "MRWorkflowTraitMatch",
     "OpenGWASCache",
@@ -83,7 +99,9 @@ __all__ = [
     "fetch_exposure_instruments",
     "fetch_outcome_associations",
     "find_gwas_trait_candidates",
+    "find_gwas_trait_candidates_with_trace",
     "generate_trait_queries",
+    "generate_gwas_trait_query_plan",
     "gwas_dataset_from_metadata",
     "gwas_snp_association_from_metadata",
     "harmonize_snp_associations",
@@ -92,6 +110,8 @@ __all__ = [
     "normalize_gwasinfo_payload",
     "normalize_opengwas_record_payload",
     "opengwas_cache_dir",
+    "query_plan_to_dict",
+    "refine_gwas_trait_query_plan",
     "retained_harmonized_snps",
     "review_gwas_trait_candidates",
     "run_ivw",

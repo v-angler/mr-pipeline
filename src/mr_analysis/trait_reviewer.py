@@ -41,6 +41,34 @@ def review_gwas_trait_candidates(
         return None
 
     accepted_candidates = _accepted_candidates(parsed, candidates, match_status)
+    accepted_candidates, guardrail_rejected_ids = _filter_weak_ai_candidates(
+        accepted_candidates,
+        match_status,
+    )
+    if match_status == "selected" and not accepted_candidates:
+        if not guardrail_rejected_ids:
+            return None
+        rejected_candidate_ids = _dedupe_strings(
+            [
+                *_string_list(parsed.get("rejected_candidate_ids")),
+                *guardrail_rejected_ids,
+            ]
+        )
+        return GWASTraitSelection(
+            target=target,
+            candidate=None,
+            match_status="no_match",
+            accepted_candidates=[],
+            confidence=_optional_float(parsed.get("confidence")),
+            reasoning_summary=_guardrail_reasoning_summary(
+                _clean_optional_string(parsed.get("reasoning_summary"))
+            ),
+            preferred_reasoning_summary=None,
+            rejected_candidate_ids=rejected_candidate_ids,
+            retry_queries=_string_list(parsed.get("retry_queries")),
+            selection_method="ai",
+        )
+
     run_candidate = _preferred_candidate(parsed, candidates, accepted_candidates)
     if match_status == "selected" and run_candidate is None:
         return None
@@ -55,7 +83,12 @@ def review_gwas_trait_candidates(
         preferred_reasoning_summary=_clean_optional_string(
             parsed.get("preferred_reasoning_summary")
         ),
-        rejected_candidate_ids=_string_list(parsed.get("rejected_candidate_ids")),
+        rejected_candidate_ids=_dedupe_strings(
+            [
+                *_string_list(parsed.get("rejected_candidate_ids")),
+                *guardrail_rejected_ids,
+            ]
+        ),
         retry_queries=_string_list(parsed.get("retry_queries")),
         selection_method="ai",
     )
@@ -156,12 +189,39 @@ def _preferred_candidate(
         candidate.dataset.provider_dataset_id for candidate in accepted_candidates
     }
     if accepted_ids and preferred_gwas_id not in accepted_ids:
-        return None
+        return accepted_candidates[0]
 
     candidates_by_id = {
         candidate.dataset.provider_dataset_id: candidate for candidate in candidates
     }
     return candidates_by_id.get(preferred_gwas_id)
+
+
+def _filter_weak_ai_candidates(
+    accepted_candidates: list[GWASTraitCandidate],
+    match_status: str,
+) -> tuple[list[GWASTraitCandidate], list[str]]:
+    if match_status == "no_match":
+        return [], []
+
+    retained = []
+    rejected_ids = []
+    for candidate in accepted_candidates:
+        if candidate.match_status == "candidate":
+            retained.append(candidate)
+        else:
+            rejected_ids.append(candidate.dataset.provider_dataset_id)
+    return retained, rejected_ids
+
+
+def _guardrail_reasoning_summary(reasoning_summary: str | None) -> str:
+    guardrail = (
+        "AI-selected GWAS candidates were rejected because they were below the "
+        "local candidate threshold."
+    )
+    if reasoning_summary:
+        return f"{reasoning_summary} {guardrail}"
+    return guardrail
 
 
 def _optional_float(value: Any) -> float | None:
@@ -183,3 +243,11 @@ def _string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item).strip() for item in value if str(item).strip()]
+
+
+def _dedupe_strings(values: list[str]) -> list[str]:
+    result = []
+    for value in values:
+        if value not in result:
+            result.append(value)
+    return result

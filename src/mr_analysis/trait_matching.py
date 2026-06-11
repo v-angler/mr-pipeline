@@ -58,6 +58,14 @@ class GWASTraitCandidate:
 
 
 @dataclass
+class GWASTraitQuerySearch:
+    """Candidate search results produced by one OpenGWAS query."""
+
+    query: str
+    candidates: list[GWASTraitCandidate] = field(default_factory=list)
+
+
+@dataclass
 class GWASTraitSelection:
     """Reviewed GWAS trait candidates for one target."""
 
@@ -91,6 +99,7 @@ def find_gwas_trait_candidates(
     target: TraitMatchTarget,
     search_client: TraitSearchClient,
     *,
+    queries: list[str] | None = None,
     max_candidates: int | None = 20,
     max_results_per_query: int | None = None,
     population: str | None = None,
@@ -98,17 +107,44 @@ def find_gwas_trait_candidates(
     config: dict[str, Any] | None = None,
 ) -> list[GWASTraitCandidate]:
     """Search, merge, and rank GWAS dataset candidates for one trait target."""
+    candidates, _ = find_gwas_trait_candidates_with_trace(
+        target,
+        search_client,
+        queries=queries,
+        max_candidates=max_candidates,
+        max_results_per_query=max_results_per_query,
+        population=population,
+        use_cache=use_cache,
+        config=config,
+    )
+    return candidates
+
+
+def find_gwas_trait_candidates_with_trace(
+    target: TraitMatchTarget,
+    search_client: TraitSearchClient,
+    *,
+    queries: list[str] | None = None,
+    max_candidates: int | None = 20,
+    max_results_per_query: int | None = None,
+    population: str | None = None,
+    use_cache: bool = True,
+    config: dict[str, Any] | None = None,
+) -> tuple[list[GWASTraitCandidate], list[GWASTraitQuerySearch]]:
+    """Search, merge, rank, and retain per-query GWAS candidate traces."""
     max_results = max_results_per_query or max_candidates or 20
     scoring_config = _trait_scoring_config(config)
     candidates_by_dataset_id: dict[str, GWASTraitCandidate] = {}
+    query_searches = []
 
-    for query in generate_trait_queries(target):
+    for query in queries or generate_trait_queries(target):
         datasets = search_client.search_traits(
             query,
             max_results=max_results,
             population=population,
             use_cache=use_cache,
         )
+        query_candidates = []
         for dataset in datasets:
             candidate = score_gwas_trait_candidate(
                 target,
@@ -117,17 +153,22 @@ def find_gwas_trait_candidates(
                 population=population,
                 scoring_config=scoring_config,
             )
+            query_candidates.append(candidate)
             current = candidates_by_dataset_id.get(dataset.provider_dataset_id)
             if current is None or _candidate_sort_key(candidate) > _candidate_sort_key(
                 current
             ):
                 candidates_by_dataset_id[dataset.provider_dataset_id] = candidate
+        query_candidates.sort(key=_candidate_sort_key, reverse=True)
+        query_searches.append(
+            GWASTraitQuerySearch(query=query, candidates=query_candidates)
+        )
 
     candidates = list(candidates_by_dataset_id.values())
     candidates.sort(key=_candidate_sort_key, reverse=True)
     if max_candidates is None or max_candidates <= 0:
-        return candidates
-    return candidates[:max_candidates]
+        return candidates, query_searches
+    return candidates[:max_candidates], query_searches
 
 
 def select_gwas_trait_candidate(
@@ -150,12 +191,15 @@ def select_gwas_trait_candidate(
     if config is not None and ai_client is not None:
         from .trait_reviewer import review_gwas_trait_candidates
 
-        ai_selection = review_gwas_trait_candidates(
-            target,
-            candidates,
-            config=config,
-            ai_client=ai_client,
-        )
+        try:
+            ai_selection = review_gwas_trait_candidates(
+                target,
+                candidates,
+                config=config,
+                ai_client=ai_client,
+            )
+        except KeyError:
+            ai_selection = None
         if ai_selection is not None:
             return ai_selection
 
@@ -197,7 +241,7 @@ def score_gwas_trait_candidate(
         if term_text == trait_text:
             score = max(score, scoring["exact_match"])
             reasons.append(f"exact trait match: {term}")
-        elif term_text in trait_text or trait_text in term_text:
+        elif _safe_phrase_contains(term_text, trait_text):
             score = max(score, scoring["substring_match"])
             reasons.append(f"substring trait match: {term}")
         else:
@@ -284,6 +328,35 @@ def _token_overlap_score(query_text: str, trait_text: str) -> float:
     if not overlap:
         return 0.0
     return 40.0 * overlap / len(query_tokens)
+
+
+def _safe_phrase_contains(left_text: str, right_text: str) -> bool:
+    """Return true when either text contains the other as a phrase."""
+    left_tokens = left_text.split()
+    right_tokens = right_text.split()
+    if not left_tokens or not right_tokens:
+        return False
+    if len(left_tokens) == 1 and len(left_tokens[0]) < 4:
+        return False
+    if len(right_tokens) == 1 and len(right_tokens[0]) < 4:
+        return False
+    return _contains_token_sequence(left_tokens, right_tokens) or _contains_token_sequence(
+        right_tokens,
+        left_tokens,
+    )
+
+
+def _contains_token_sequence(
+    haystack_tokens: list[str],
+    needle_tokens: list[str],
+) -> bool:
+    if len(needle_tokens) > len(haystack_tokens):
+        return False
+    last_start = len(haystack_tokens) - len(needle_tokens)
+    for start in range(last_start + 1):
+        if haystack_tokens[start : start + len(needle_tokens)] == needle_tokens:
+            return True
+    return False
 
 
 def _population_matches(expected: str, observed: str | None) -> bool:

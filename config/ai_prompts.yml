@@ -47,7 +47,7 @@ prompts:
       PAYLOAD_JSON:
       {payload_json}
   gwas_query_generation:
-    version: gwas_query_generation_v1
+    version: gwas_query_generation_v2
     system: |-
       You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
 
@@ -59,6 +59,10 @@ prompts:
       - Return JSON only. Do not include markdown, prose outside JSON, or comments.
       Use the entity text, normalized name, ontology identifiers, exposure/outcome role, and relation evidence.
       Generate concise search queries and synonyms that may appear in GWAS phenotype metadata.
+      OpenGWAS phenotype metadata is primarily English. If the entity text or normalized name is non-English, translate it to English and put English phenotype labels first in queries.
+      Do not put non-English source-language queries in queries unless no reliable English translation is available; if useful, put source-language fallbacks in broad_queries after English queries.
+      Do not include database or study-type words such as GWAS, study, association, meta-analysis, or phenotype unless they are part of the actual trait label.
+      Prefer direct phenotype labels over proxy concepts. For example, obesity should generate obesity before body mass index; life expectancy should generate life expectancy before parental longevity.
       Do not change the biomedical meaning or cross to a different entity type.
       Keep broad fallback queries separate from preferred queries.
 
@@ -69,7 +73,7 @@ prompts:
       PAYLOAD_JSON:
       {payload_json}
   gwas_query_refinement:
-    version: gwas_query_refinement_v1
+    version: gwas_query_refinement_v2
     system: |-
       You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
 
@@ -82,7 +86,10 @@ prompts:
       - Return JSON only. Do not include markdown, prose outside JSON, or comments.
       Retry only when there are clear alternate names, phenotype labels, abbreviations, spelling variants, or narrower/broader terms that preserve the biomedical meaning.
       Each retry should use a distinct search strategy and should not repeat previous queries.
+      OpenGWAS phenotype metadata is primarily English. If previous searches used non-English terms, retry with direct English phenotype translations before trying proxies.
       Do not retry with generic words that would retrieve unrelated traits.
+      Do not retry with database or study-type words such as GWAS, study, association, meta-analysis, or phenotype.
+      Stop when only weak proxy or related-but-different traits remain.
 
       Return JSON with this shape:
       {"retry_status":"retry|stop","queries":["string"],"broad_queries":["string"],"excluded_queries":[{"query":"string","reason":"string"}],"confidence":0.0,"reasoning_summary":"string"}
@@ -91,7 +98,7 @@ prompts:
       PAYLOAD_JSON:
       {payload_json}
   gwas_trait_matching:
-    version: gwas_trait_matching_v3
+    version: gwas_trait_matching_v4
     system: |-
       You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
 
@@ -106,6 +113,10 @@ prompts:
       Do not invent GWAS identifiers.
       Accept every candidate whose phenotype definition matches the biomedical trait and appears suitable for MR.
       Do not reject a candidate only because another suitable candidate has a larger sample size.
+      Do not overlook exact phenotype matches in the candidate list. Prefer an exact phenotype match over a proxy even when the proxy has a larger sample size.
+      Treat proxies explicitly. BMI can be a proxy for obesity/adiposity, and parental longevity can be a proxy for life expectancy/lifespan, but they are not exact matches.
+      If only proxy candidates are accepted and no exact phenotype candidate is available, return uncertain unless the target term itself names that proxy.
+      Reject related-but-different traits. For example, marital separation/divorce is not the same as marriage or marital status; age at first birth is not the same as marriage; smoking status is not marital status.
       Consider population, sample size, measurement type, availability of summary statistics, and whether each candidate is suitable for MR.
       Choose preferred_gwas_id from accepted_gwas_ids for the default current MR run.
       Choose the preferred dataset using trait fit first, then MR suitability, metadata completeness, population compatibility, and sample size.

@@ -48,6 +48,16 @@ def test_run_mr_analysis_returns_trait_candidates_without_persistence():
     ]
     assert result.outcome.selected_candidate is not None
     assert result.outcome.selected_candidate.dataset.provider_dataset_id == "ieu-b-5137"
+    assert [search.query for search in result.outcome.query_searches] == [
+        "serum urate",
+        "uric acid dysregulation",
+        "urate",
+        "uric acid",
+    ]
+    assert result.outcome.query_searches[0].stage == "initial"
+    assert result.outcome.query_searches[0].candidates[0].dataset.provider_dataset_id == (
+        "ieu-b-5137"
+    )
 
 
 def test_run_mr_analysis_can_persist_current_top_trait_matches():
@@ -118,6 +128,269 @@ def test_run_mr_analysis_does_not_apply_default_population_to_trait_matching():
 
     assert result.status == "trait_datasets_selected"
     assert search_client.populations == [None, None]
+
+
+def test_run_mr_analysis_uses_ai_generated_trait_queries():
+    search_client = FakeTraitSearchClient(
+        {
+            "body mass index": [_dataset("ieu-a-2", "Body mass index", 200000)],
+            "serum uric acid": [_dataset("ieu-b-5137", "Serum uric acid", 440466)],
+        }
+    )
+    ai_client = FakeQueuedAIClient(
+        [
+            {
+                "queries": ["body mass index"],
+                "broad_queries": [],
+                "excluded_queries": [],
+                "confidence": 0.95,
+                "reasoning_summary": "BMI is the standard GWAS trait label.",
+            },
+            {
+                "queries": ["serum uric acid"],
+                "broad_queries": [],
+                "excluded_queries": [],
+                "confidence": 0.9,
+                "reasoning_summary": "Serum uric acid is a measurable GWAS trait.",
+            },
+        ]
+    )
+
+    result = run_mr_analysis(
+        exposure=TraitMatchTarget(role="exposure", entity_text="body mass index"),
+        outcome=TraitMatchTarget(
+            role="outcome",
+            entity_text="uric acid dysregulation",
+        ),
+        search_client=search_client,
+        ai_client=ai_client,
+        config=_ai_query_config(max_refinement_rounds=0),
+    )
+
+    assert result.status == "trait_datasets_selected"
+    assert result.outcome.queries[:2] == [
+        "serum uric acid",
+        "uric acid dysregulation",
+    ]
+    assert result.outcome.query_generation is not None
+    assert result.outcome.query_generation.generation_method == "ai"
+    assert [search.query for search in result.outcome.query_searches] == [
+        "serum uric acid",
+        "uric acid dysregulation",
+    ]
+    assert result.outcome.selected_candidate is not None
+    assert result.outcome.selected_candidate.dataset.provider_dataset_id == "ieu-b-5137"
+    assert [request.task_type for request in ai_client.requests] == [
+        "gwas_query_generation",
+        "gwas_query_generation",
+    ]
+
+
+def test_run_mr_analysis_limits_generated_queries():
+    search_client = FakeTraitSearchClient(
+        {
+            "body mass index": [_dataset("ieu-a-2", "Body mass index", 200000)],
+            "serum urate": [_dataset("ieu-b-5137", "Urate", 440466)],
+        }
+    )
+    ai_client = FakeQueuedAIClient(
+        [
+            {
+                "queries": [
+                    "body mass index",
+                    "BMI",
+                    "adiposity",
+                    "obesity",
+                    "body weight",
+                    "body size",
+                ],
+                "broad_queries": ["anthropometry"],
+                "excluded_queries": [],
+                "confidence": 0.9,
+                "reasoning_summary": "Many possible phenotype labels.",
+            },
+            {
+                "queries": ["serum urate"],
+                "broad_queries": [],
+                "excluded_queries": [],
+                "confidence": 0.9,
+                "reasoning_summary": "Standard phenotype label.",
+            },
+        ]
+    )
+
+    result = run_mr_analysis(
+        exposure=TraitMatchTarget(role="exposure", entity_text="body mass index"),
+        outcome=TraitMatchTarget(role="outcome", entity_text="serum urate"),
+        search_client=search_client,
+        ai_client=ai_client,
+        config=_ai_query_config(max_refinement_rounds=0, max_generated_queries=5),
+    )
+
+    assert result.status == "trait_datasets_selected"
+    assert result.exposure.queries == [
+        "body mass index",
+        "BMI",
+        "adiposity",
+        "obesity",
+        "body weight",
+    ]
+    assert "body size" not in result.exposure.queries
+    assert "anthropometry" not in result.exposure.queries
+    assert search_client.queries[:5] == result.exposure.queries
+
+
+def test_run_mr_analysis_refines_queries_after_missing_candidates():
+    search_client = FakeTraitSearchClient(
+        {
+            "gut microbiota abundance": [
+                _dataset("ebi-a-1", "Gut microbiota abundance", 14306)
+            ],
+            "serum urate": [_dataset("ieu-b-5137", "Urate", 440466)],
+        }
+    )
+    ai_client = FakeQueuedAIClient(
+        [
+            {
+                "queries": ["gastrointestinal microbiome"],
+                "broad_queries": [],
+                "excluded_queries": [],
+                "confidence": 0.7,
+                "reasoning_summary": "Use the normalized ontology label first.",
+            },
+            {
+                "retry_status": "retry",
+                "queries": ["gut microbiota abundance"],
+                "broad_queries": [],
+                "excluded_queries": [],
+                "confidence": 0.85,
+                "reasoning_summary": "OpenGWAS microbiome traits are often abundance traits.",
+            },
+            {
+                "queries": ["serum urate"],
+                "broad_queries": [],
+                "excluded_queries": [],
+                "confidence": 0.95,
+                "reasoning_summary": "Serum urate is the standard GWAS label.",
+            },
+        ]
+    )
+
+    result = run_mr_analysis(
+        exposure=TraitMatchTarget(
+            role="exposure",
+            entity_text="gut microbiota",
+            normalized_name="Gastrointestinal Microbiome",
+        ),
+        outcome=TraitMatchTarget(role="outcome", entity_text="serum urate"),
+        search_client=search_client,
+        ai_client=ai_client,
+        config=_ai_query_config(max_refinement_rounds=1),
+    )
+
+    assert result.status == "trait_datasets_selected"
+    assert result.exposure.queries == [
+        "gastrointestinal microbiome",
+        "gut microbiota",
+        "gut microbiota abundance",
+    ]
+    assert len(result.exposure.query_refinements) == 1
+    assert result.exposure.query_refinements[0].generation_method == "ai_refinement"
+    assert [
+        (search.stage, search.refinement_round, search.query, len(search.candidates))
+        for search in result.exposure.query_searches
+    ] == [
+        ("initial", None, "gastrointestinal microbiome", 0),
+        ("initial", None, "gut microbiota", 0),
+        ("refinement", 1, "gut microbiota abundance", 1),
+    ]
+    assert [
+        selection.match_status for selection in result.exposure.selection_attempts
+    ] == ["no_match", "selected"]
+    assert result.exposure.selected_candidate is not None
+    assert result.exposure.selected_candidate.dataset.provider_dataset_id == "ebi-a-1"
+    assert [request.task_type for request in ai_client.requests] == [
+        "gwas_query_generation",
+        "gwas_query_refinement",
+        "gwas_query_generation",
+    ]
+
+
+def test_run_mr_analysis_does_not_select_ai_accepted_weak_candidates():
+    search_client = FakeTraitSearchClient(
+        {
+            "结婚": [],
+            "marital status": [
+                _dataset(
+                    "ukb-b-14624",
+                    "Illness, injury, bereavement, stress in last 2 years: "
+                    "Marital separation/divorce",
+                    459742,
+                )
+            ],
+            "serum urate": [_dataset("ieu-b-5137", "Urate", 440466)],
+        }
+    )
+    ai_client = FakeQueuedAIClient(
+        [
+            {
+                "queries": ["结婚"],
+                "broad_queries": [],
+                "excluded_queries": [],
+                "confidence": 0.7,
+                "reasoning_summary": "Use the source term first.",
+            },
+            {
+                "retry_status": "retry",
+                "queries": ["marital status"],
+                "broad_queries": [],
+                "excluded_queries": [],
+                "confidence": 0.6,
+                "reasoning_summary": "Retry with English translation.",
+            },
+            {
+                "match_status": "selected",
+                "accepted_gwas_ids": ["ukb-b-14624"],
+                "preferred_gwas_id": "ukb-b-14624",
+                "confidence": 1.0,
+                "reasoning_summary": "Candidate relates to marital status.",
+            },
+            {
+                "queries": ["serum urate"],
+                "broad_queries": [],
+                "excluded_queries": [],
+                "confidence": 0.9,
+                "reasoning_summary": "Standard phenotype label.",
+            },
+            {
+                "match_status": "selected",
+                "accepted_gwas_ids": ["ieu-b-5137"],
+                "preferred_gwas_id": "ieu-b-5137",
+                "confidence": 0.95,
+                "reasoning_summary": "Urate matches serum urate.",
+            },
+        ]
+    )
+
+    result = run_mr_analysis(
+        exposure=TraitMatchTarget(role="exposure", entity_text="结婚"),
+        outcome=TraitMatchTarget(role="outcome", entity_text="serum urate"),
+        search_client=search_client,
+        ai_client=ai_client,
+        config=_ai_query_config(
+            max_refinement_rounds=1,
+            include_trait_matching=True,
+        ),
+    )
+
+    assert result.status == "no_trait_match"
+    assert result.exposure.selected_candidate is None
+    assert result.exposure.selection is not None
+    assert result.exposure.selection.match_status == "no_match"
+    assert result.exposure.selection.rejected_candidate_ids == ["ukb-b-14624"]
+    assert "below the local candidate threshold" in (
+        result.exposure.selection.reasoning_summary
+    )
 
 
 def test_run_mr_analysis_stops_when_ai_trait_match_is_uncertain():
@@ -254,6 +527,7 @@ class FakeTraitSearchClient:
     def __init__(self, results_by_query):
         self.results_by_query = results_by_query
         self.populations = []
+        self.queries = []
 
     def search_traits(
         self,
@@ -264,6 +538,7 @@ class FakeTraitSearchClient:
         use_cache=True,
     ):
         self.populations.append(population)
+        self.queries.append(query)
         return self.results_by_query.get(query, [])[:max_results]
 
 
@@ -291,6 +566,23 @@ class FakeAIClient:
             task_type=request.task_type,
             content="",
             parsed_json=self.parsed_json,
+            provider="fake",
+            model="fake",
+        )
+
+
+class FakeQueuedAIClient:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    def generate(self, request):
+        self.requests.append(request)
+        parsed_json = self.responses.pop(0)
+        return AIResponse(
+            task_type=request.task_type,
+            content="",
+            parsed_json=parsed_json,
             provider="fake",
             model="fake",
         )
@@ -345,4 +637,37 @@ def _ai_config():
                 }
             }
         }
+    }
+
+
+def _ai_query_config(
+    max_refinement_rounds,
+    max_generated_queries=None,
+    include_trait_matching=False,
+):
+    prompt_config = {
+        "version": "test_v1",
+        "system": "Task instructions.",
+        "user_template": "PAYLOAD_JSON:\n{payload_json}",
+    }
+    trait_search = {
+        "max_refinement_rounds": max_refinement_rounds,
+    }
+    if max_generated_queries is not None:
+        trait_search["max_generated_queries"] = max_generated_queries
+    return {
+        "ai": {
+            "tasks": {
+                "gwas_query_generation": {"prompt": prompt_config},
+                "gwas_query_refinement": {"prompt": prompt_config},
+                **(
+                    {"gwas_trait_matching": {"prompt": prompt_config}}
+                    if include_trait_matching
+                    else {}
+                ),
+            }
+        },
+        "gwas": {
+            "trait_search": trait_search,
+        },
     }

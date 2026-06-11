@@ -517,7 +517,7 @@ def _trait_match_score(
     score = 0.0
     if query_normalized == trait_normalized:
         score = 100.0
-    elif query_normalized in trait_normalized or trait_normalized in query_normalized:
+    elif _safe_phrase_contains(query_normalized, trait_normalized):
         score = 80.0
     else:
         query_tokens = set(query_normalized.split())
@@ -529,6 +529,35 @@ def _trait_match_score(
     if score and population and _population_matches(population, dataset.population):
         score += 5.0
     return score
+
+
+def _safe_phrase_contains(left_text: str, right_text: str) -> bool:
+    """Return true when either text contains the other as a token phrase."""
+    left_tokens = left_text.split()
+    right_tokens = right_text.split()
+    if not left_tokens or not right_tokens:
+        return False
+    if len(left_tokens) == 1 and len(left_tokens[0]) < 4:
+        return False
+    if len(right_tokens) == 1 and len(right_tokens[0]) < 4:
+        return False
+    return _contains_token_sequence(left_tokens, right_tokens) or _contains_token_sequence(
+        right_tokens,
+        left_tokens,
+    )
+
+
+def _contains_token_sequence(
+    haystack_tokens: list[str],
+    needle_tokens: list[str],
+) -> bool:
+    if len(needle_tokens) > len(haystack_tokens):
+        return False
+    last_start = len(haystack_tokens) - len(needle_tokens)
+    for start in range(last_start + 1):
+        if haystack_tokens[start : start + len(needle_tokens)] == needle_tokens:
+            return True
+    return False
 
 
 def _population_matches(expected: str, observed: str | None) -> bool:

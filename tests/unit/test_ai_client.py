@@ -285,9 +285,21 @@ def test_load_prompt_templates_reads_default_external_prompt_file():
     templates = load_prompt_templates(config)
 
     template = templates["gwas_trait_matching"]
-    assert template.version == "gwas_trait_matching_v3"
+    assert template.version == "gwas_trait_matching_v4"
     assert "review GWAS dataset candidates" in template.system_prompt
+    assert "Prefer an exact phenotype match over a proxy" in template.system_prompt
     assert template.user_template.endswith("{payload_json}")
+
+    query_template = templates["gwas_query_generation"]
+    assert query_template.version == "gwas_query_generation_v2"
+    assert "translate it to English" in query_template.system_prompt
+    assert "put English phenotype labels first" in query_template.system_prompt
+
+    refinement_template = templates["gwas_query_refinement"]
+    assert refinement_template.version == "gwas_query_refinement_v2"
+    assert "retry with direct English phenotype translations" in (
+        refinement_template.system_prompt
+    )
 
 
 def test_load_prompt_templates_can_read_external_file_without_task_settings(tmp_path):
