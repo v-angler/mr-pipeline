@@ -111,6 +111,36 @@ def test_run_mr_analysis_can_persist_current_top_trait_matches():
     assert json.loads(selection_rows[1][3])["selected_query"] == "urate"
 
 
+def test_run_mr_analysis_can_persist_manual_trait_matches():
+    connection = sqlite3.connect(":memory:")
+    initialize_mr_schema(connection)
+    search_client = FakeTraitSearchClient(
+        {
+            "body mass index": [_dataset("ieu-a-2", "Body mass index", 200000)],
+            "serum urate": [_dataset("ieu-b-5137", "Urate", 440466)],
+        }
+    )
+
+    result = run_mr_analysis(
+        connection=connection,
+        exposure=TraitMatchTarget(role="exposure", entity_text="body mass index"),
+        outcome=TraitMatchTarget(role="outcome", entity_text="serum urate"),
+        search_client=search_client,
+        persist=True,
+    )
+
+    run_row = connection.execute(
+        "SELECT id, relation_id, config_json FROM mr_runs"
+    ).fetchone()
+
+    assert result.mr_run_id == run_row[0]
+    assert run_row[1] is None
+    config = json.loads(run_row[2])
+    assert config["input"]["source_type"] == "manual"
+    assert config["input"]["exposure"]["entity_text"] == "body mass index"
+    assert config["input"]["outcome"]["entity_text"] == "serum urate"
+
+
 def test_run_mr_analysis_does_not_apply_default_population_to_trait_matching():
     search_client = FakeTraitSearchClient(
         {
@@ -431,7 +461,7 @@ def test_run_mr_analysis_stops_when_ai_trait_match_is_uncertain():
     assert result.exposure.selected_candidate is None
 
 
-def test_run_mr_analysis_requires_connection_and_relation_id_when_persisting():
+def test_run_mr_analysis_requires_connection_when_persisting():
     target = TraitMatchTarget(role="exposure", entity_text="body mass index")
     search_client = FakeTraitSearchClient({})
 
@@ -441,15 +471,6 @@ def test_run_mr_analysis_requires_connection_and_relation_id_when_persisting():
             outcome=TraitMatchTarget(role="outcome", entity_text="serum urate"),
             search_client=search_client,
             relation_id=1,
-            persist=True,
-        )
-
-    with pytest.raises(ValueError, match="relation_id is required"):
-        run_mr_analysis(
-            exposure=target,
-            outcome=TraitMatchTarget(role="outcome", entity_text="serum urate"),
-            search_client=search_client,
-            connection=sqlite3.connect(":memory:"),
             persist=True,
         )
 

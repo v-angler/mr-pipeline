@@ -83,6 +83,11 @@ run, one exposure row and one outcome row. Accepted candidate sets are reviewed
 first; the dataset-pair execution strategy decides which accepted exposure and
 outcome datasets become MR runs.
 
+`mr_runs.relation_id` is optional. Runs started from a persisted
+exposure-outcome relation keep that relation as provenance and are saved by
+default in the WebUI. Manual MR runs can also be saved; their typed
+exposure/outcome labels and evidence context are stored in `mr_runs.config_json`.
+
 The `mr_gwas_dataset_selections.match_status` value describes the reviewed
 selection status for that role in the run:
 

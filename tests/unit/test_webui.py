@@ -123,6 +123,9 @@ def test_webui_mr_analysis_form_keeps_advanced_fields_blank(tmp_path):
                 response.text
             )
             assert 'value="top_ranked_pair"' in response.text
+            persist_input = _html_input(response.text, 'name="persist_mr_run"')
+            assert "checked" not in persist_input
+            assert "disabled" not in persist_input
 
     asyncio.run(request_page())
 
@@ -180,6 +183,7 @@ def test_webui_mr_analysis_submit_renders_result(tmp_path, monkeypatch):
         assert kwargs["max_generated_queries"] == 5
         assert kwargs["max_refinement_rounds"] == 3
         assert kwargs["max_candidates"] is None
+        assert kwargs["persist_mr_run"] is False
         return {
             "status": "completed",
             "failure_reason": None,
@@ -320,6 +324,9 @@ def test_webui_mr_analysis_prefills_relation_context(tmp_path):
             assert 'name="outcome_text" value="serum urate"' in response.text
             assert "Gut microbiota affects serum urate." in response.text
             assert "Running MR from relation" in response.text
+            persist_input = _html_input(response.text, 'name="persist_mr_run"')
+            assert "checked" in persist_input
+            assert "disabled" not in persist_input
 
     asyncio.run(request_page())
 
@@ -361,6 +368,7 @@ def test_webui_relation_based_mr_persists_and_renders_detail(tmp_path, monkeypat
         outcome_text="",
         dataset_pair_strategy="top_ranked_pair",
         use_cache=True,
+        persist_mr_run=True,
     )
 
     assert result["mr_run_id"] is not None
@@ -393,6 +401,123 @@ def test_webui_relation_based_mr_persists_and_renders_detail(tmp_path, monkeypat
             assert f"/mr-analysis?relation_id={relation_id}" in relations_response.text
 
     asyncio.run(request_pages())
+
+
+def test_webui_manual_mr_can_persist_and_render_detail(tmp_path, monkeypatch):
+    _write_config(tmp_path)
+    fake_client = FakeOpenGWASClient(
+        {
+            "body mass index": [
+                GWASDataset(
+                    provider="opengwas",
+                    provider_dataset_id="ieu-b-40",
+                    trait_name="body mass index",
+                    population="European",
+                    sample_size=681275,
+                )
+            ],
+            "serum urate": [
+                GWASDataset(
+                    provider="opengwas",
+                    provider_dataset_id="ieu-b-5137",
+                    trait_name="serum urate",
+                    population="European",
+                    sample_size=440466,
+                )
+            ],
+        }
+    )
+    monkeypatch.setattr(
+        webui_services.OpenGWASClient,
+        "from_config",
+        staticmethod(lambda config, project_root: fake_client),
+    )
+
+    result = webui_services.run_mr_analysis_from_form(
+        tmp_path,
+        exposure_text="body mass index",
+        outcome_text="serum urate",
+        dataset_pair_strategy="top_ranked_pair",
+        use_cache=True,
+        persist_mr_run=True,
+    )
+
+    assert result["mr_run_id"] is not None
+    detail = webui_services.mr_run_detail(tmp_path, result["mr_run_id"])
+    assert detail is not None
+    assert detail["run"]["relation_id"] is None
+    assert detail["relation"] is None
+    assert detail["run"]["config"]["input"]["source_type"] == "manual"
+    assert detail["run"]["config"]["input"]["exposure"]["entity_text"] == (
+        "body mass index"
+    )
+
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_pages():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            detail_response = await client.get(f"/mr-runs/{result['mr_run_id']}")
+            assert detail_response.status_code == 200
+            assert "Manual input" in detail_response.text
+            assert "body mass index" in detail_response.text
+
+            runs_response = await client.get("/runs")
+            assert "manual" in runs_response.text
+
+    asyncio.run(request_pages())
+
+
+def test_webui_relation_based_mr_can_run_without_persistence(tmp_path, monkeypatch):
+    relation_id = _write_relation_database(tmp_path)
+    fake_client = FakeOpenGWASClient(
+        {
+            "Gut microbiota": [
+                GWASDataset(
+                    provider="opengwas",
+                    provider_dataset_id="ieu-a-1",
+                    trait_name="Gut microbiota",
+                    population="European",
+                    sample_size=1000,
+                )
+            ],
+            "serum urate": [
+                GWASDataset(
+                    provider="opengwas",
+                    provider_dataset_id="ieu-b-5137",
+                    trait_name="serum urate",
+                    population="European",
+                    sample_size=440466,
+                )
+            ],
+        }
+    )
+    monkeypatch.setattr(
+        webui_services.OpenGWASClient,
+        "from_config",
+        staticmethod(lambda config, project_root: fake_client),
+    )
+
+    result = webui_services.run_mr_analysis_from_form(
+        tmp_path,
+        relation_id=relation_id,
+        exposure_text="",
+        outcome_text="",
+        dataset_pair_strategy="top_ranked_pair",
+        use_cache=True,
+        persist_mr_run=False,
+    )
+
+    assert result["mr_run_id"] is None
+    connection = sqlite3.connect(tmp_path / "data/pipeline.db")
+    try:
+        row = connection.execute("SELECT COUNT(*) FROM mr_runs").fetchone()
+    finally:
+        connection.close()
+    assert row is not None
+    assert row[0] == 0
 
 
 def _write_config(project_root: Path) -> Path:
@@ -547,6 +672,13 @@ def _fake_trait_match(entity_text: str, dataset_id: str, trait_name: str) -> dic
             }
         ],
     }
+
+
+def _html_input(html: str, needle: str) -> str:
+    needle_index = html.index(needle)
+    input_start = html.rfind("<input", 0, needle_index)
+    input_end = html.index(">", needle_index)
+    return html[input_start : input_end + 1]
 
 
 class FakeOpenGWASClient:

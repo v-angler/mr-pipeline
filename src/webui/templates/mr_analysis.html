@@ -79,6 +79,14 @@
           Use OpenGWAS cache when available
         </label>
         <label class="check-row">
+          <input
+            type="checkbox"
+            name="persist_mr_run"
+            {% if persist_mr_run %}checked{% endif %}
+          >
+          Save MR run to database
+        </label>
+        <label class="check-row">
           <input type="checkbox" name="run_methods" {% if run_methods %}checked{% endif %}>
           Run MR methods after trait matching
         </label>

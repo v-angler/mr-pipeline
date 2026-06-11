@@ -31,7 +31,7 @@ class MRRun:
     """Metadata for one MR analysis run."""
 
     id: int
-    relation_id: int
+    relation_id: int | None
     status: str
     failure_reason: str | None
     failure_message: str | None

@@ -268,6 +268,7 @@ async def mr_analysis_submit(
     max_candidates: str = Form(""),
     max_results_per_query: str = Form(""),
     use_cache: bool = Form(False),
+    persist_mr_run: bool = Form(False),
     run_methods: bool = Form(False),
 ) -> HTMLResponse:
     """Run transient MR analysis and render the result summary."""
@@ -286,6 +287,7 @@ async def mr_analysis_submit(
         "max_candidates": max_candidates,
         "max_results_per_query": max_results_per_query,
         "use_cache": use_cache,
+        "persist_mr_run": persist_mr_run,
         "run_methods": run_methods,
     }
     try:
@@ -304,6 +306,7 @@ async def mr_analysis_submit(
             max_candidates=_optional_int_form(max_candidates),
             max_results_per_query=_optional_int_form(max_results_per_query),
             use_cache=use_cache,
+            persist_mr_run=persist_mr_run,
             run_methods=run_methods,
         )
         return _render_mr_analysis(
@@ -469,6 +472,7 @@ def _render_mr_analysis(
         "max_candidates": "",
         "max_results_per_query": "",
         "use_cache": True,
+        "persist_mr_run": relation_id is not None,
         "run_methods": False,
     }
     context.update(relation_context)

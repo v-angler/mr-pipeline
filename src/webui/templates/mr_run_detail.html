@@ -15,7 +15,7 @@
     <div>
       <h1>MR Run #{{ run.id }}</h1>
       <p>
-        Relation #{{ run.relation_id }}
+        {% if run.relation_id %}Relation #{{ run.relation_id }}{% else %}Manual input{% endif %}
         {% if run.started_at %} · started {{ run.started_at }}{% endif %}
       </p>
     </div>
@@ -65,6 +65,26 @@
         {% if detail.relation.evidence_text %}
           <div class="label">Evidence</div>
           <p>{{ detail.relation.evidence_text }}</p>
+        {% endif %}
+      </article>
+    </section>
+  {% elif run.config.input %}
+    <section>
+      <div class="section-title"><h2>Input</h2></div>
+      <article class="record-block">
+        <div class="form-row">
+          <div>
+            <div class="label">Exposure</div>
+            <p>{{ run.config.input.exposure.entity_text }}</p>
+          </div>
+          <div>
+            <div class="label">Outcome</div>
+            <p>{{ run.config.input.outcome.entity_text }}</p>
+          </div>
+        </div>
+        {% if run.config.input.exposure.evidence_text or run.config.input.outcome.evidence_text %}
+          <div class="label">Evidence context</div>
+          <p>{{ run.config.input.exposure.evidence_text or run.config.input.outcome.evidence_text }}</p>
         {% endif %}
       </article>
     </section>

@@ -55,6 +55,12 @@ def test_initialize_mr_schema_creates_expected_tables():
         "mr_harmonized_snps",
         "mr_results",
     } <= table_names
+    relation_id_column = [
+        row
+        for row in connection.execute("PRAGMA table_info(mr_runs)").fetchall()
+        if row[1] == "relation_id"
+    ][0]
+    assert relation_id_column[3] == 0
 
 
 def test_gwas_dataset_is_upserted_by_provider_dataset_id():
@@ -176,6 +182,61 @@ def test_mr_run_status_and_result_persistence():
     assert run.harmonized_snp_count == 1
     assert result_row[:5] == ("IVW", 2.0, 0.5, 0.01, 1)
     assert json.loads(result_row[5]) == {"q_p_value": 0.8}
+
+
+def test_mr_run_can_be_created_without_relation_id():
+    connection = sqlite3.connect(":memory:")
+    initialize_mr_schema(connection)
+
+    run_id = create_mr_run(connection, config={"input": {"source_type": "manual"}})
+    run = load_mr_run(connection, run_id)
+
+    assert run is not None
+    assert run.relation_id is None
+    assert run.config["input"]["source_type"] == "manual"
+
+
+def test_initialize_mr_schema_allows_manual_runs_after_old_not_null_schema():
+    connection = sqlite3.connect(":memory:")
+    connection.executescript("""
+        CREATE TABLE mr_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            relation_id INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            failure_reason TEXT,
+            failure_message TEXT,
+            config_json TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            finished_at TEXT,
+            instrument_count INTEGER NOT NULL DEFAULT 0,
+            harmonized_snp_count INTEGER NOT NULL DEFAULT 0
+        );
+
+        INSERT INTO mr_runs (
+            relation_id, status, config_json, started_at
+        ) VALUES (
+            7, 'completed', '{"legacy": true}', '2026-01-01T00:00:00Z'
+        );
+        """)
+
+    initialize_mr_schema(connection)
+    relation_id_column = [
+        row
+        for row in connection.execute("PRAGMA table_info(mr_runs)").fetchall()
+        if row[1] == "relation_id"
+    ][0]
+    manual_run_id = create_mr_run(
+        connection,
+        config={"input": {"source_type": "manual"}},
+    )
+
+    rows = connection.execute(
+        "SELECT id, relation_id, config_json FROM mr_runs ORDER BY id"
+    ).fetchall()
+    assert relation_id_column[3] == 0
+    assert rows[0][1] == 7
+    assert rows[1][0] == manual_run_id
+    assert rows[1][1] is None
 
 
 def test_gwas_dataset_selection_keeps_one_dataset_per_role_per_run():

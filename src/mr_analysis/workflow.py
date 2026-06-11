@@ -128,8 +128,6 @@ def run_mr_analysis(
     """
     if persist and connection is None:
         raise ValueError("connection is required when persist=True")
-    if persist and relation_id is None:
-        raise ValueError("relation_id is required when persist=True")
 
     runtime_config = dict(config or {})
 
@@ -165,13 +163,15 @@ def run_mr_analysis(
 
     if persist:
         assert connection is not None
-        assert relation_id is not None
         initialize_mr_schema(connection)
         result.mr_run_id = create_mr_run(
             connection,
             relation_id=relation_id,
             config=_mr_run_config(
                 runtime_config,
+                relation_id=relation_id,
+                exposure=exposure,
+                outcome=outcome,
                 max_candidates=max_candidates,
                 max_results_per_query=max_results_per_query,
                 population=population,
@@ -742,6 +742,9 @@ def _mark_failed(
 def _mr_run_config(
     config: dict[str, Any],
     *,
+    relation_id: int | None,
+    exposure: TraitMatchTarget,
+    outcome: TraitMatchTarget,
     max_candidates: int | None,
     max_results_per_query: int | None,
     population: str | None,
@@ -751,6 +754,20 @@ def _mr_run_config(
     return {
         **config,
         "mr_analysis_stage": "full" if run_methods else "trait_matching",
+        "input": {
+            "source_type": "relation" if relation_id is not None else "manual",
+            "relation_id": relation_id,
+            "exposure": {
+                "entity_text": exposure.entity_text,
+                "normalized_name": exposure.normalized_name,
+                "evidence_text": exposure.evidence_text,
+            },
+            "outcome": {
+                "entity_text": outcome.entity_text,
+                "normalized_name": outcome.normalized_name,
+                "evidence_text": outcome.evidence_text,
+            },
+        },
         "trait_matching": {
             "max_candidates": max_candidates,
             "max_results_per_query": max_results_per_query,

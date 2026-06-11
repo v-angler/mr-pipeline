@@ -37,7 +37,7 @@ def initialize_mr_schema(connection: sqlite3.Connection) -> None:
 
         CREATE TABLE IF NOT EXISTS mr_runs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            relation_id INTEGER NOT NULL,
+            relation_id INTEGER,
             status TEXT NOT NULL,
             failure_reason TEXT,
             failure_message TEXT,
@@ -172,6 +172,63 @@ def initialize_mr_schema(connection: sqlite3.Connection) -> None:
         ON mr_results(method_name);
         """)
     connection.commit()
+    _ensure_mr_runs_relation_id_nullable(connection)
+    connection.executescript("""
+        CREATE INDEX IF NOT EXISTS idx_mr_runs_relation_id
+        ON mr_runs(relation_id);
+
+        CREATE INDEX IF NOT EXISTS idx_mr_runs_status
+        ON mr_runs(status);
+
+        CREATE INDEX IF NOT EXISTS idx_mr_runs_failure_reason
+        ON mr_runs(failure_reason);
+        """)
+    connection.commit()
+
+
+def _ensure_mr_runs_relation_id_nullable(connection: sqlite3.Connection) -> None:
+    columns = connection.execute("PRAGMA table_info(mr_runs)").fetchall()
+    relation_id_column = next(
+        (column for column in columns if column[1] == "relation_id"),
+        None,
+    )
+    if relation_id_column is None or not int(relation_id_column[3]):
+        return
+
+    foreign_keys_enabled = int(connection.execute("PRAGMA foreign_keys").fetchone()[0])
+    connection.execute("PRAGMA foreign_keys = OFF")
+    connection.executescript("""
+        CREATE TABLE mr_runs_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            relation_id INTEGER,
+            status TEXT NOT NULL,
+            failure_reason TEXT,
+            failure_message TEXT,
+            config_json TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            finished_at TEXT,
+            instrument_count INTEGER NOT NULL DEFAULT 0,
+            harmonized_snp_count INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (relation_id) REFERENCES exposure_outcome_relations(id) ON DELETE CASCADE
+        );
+
+        INSERT INTO mr_runs_new (
+            id, relation_id, status, failure_reason, failure_message,
+            config_json, started_at, finished_at, instrument_count,
+            harmonized_snp_count
+        )
+        SELECT
+            id, relation_id, status, failure_reason, failure_message,
+            config_json, started_at, finished_at, instrument_count,
+            harmonized_snp_count
+        FROM mr_runs;
+
+        DROP TABLE mr_runs;
+        ALTER TABLE mr_runs_new RENAME TO mr_runs;
+        """)
+    if foreign_keys_enabled:
+        connection.execute("PRAGMA foreign_keys = ON")
+    connection.commit()
 
 
 def upsert_gwas_dataset(connection: sqlite3.Connection, dataset: GWASDataset) -> int:
@@ -224,7 +281,7 @@ def upsert_gwas_dataset(connection: sqlite3.Connection, dataset: GWASDataset) ->
 def create_mr_run(
     connection: sqlite3.Connection,
     *,
-    relation_id: int,
+    relation_id: int | None = None,
     config: dict[str, Any] | None = None,
     status: str = "running",
 ) -> int:
@@ -257,7 +314,7 @@ def load_mr_run(connection: sqlite3.Connection, run_id: int) -> MRRun | None:
         return None
     return MRRun(
         id=int(row[0]),
-        relation_id=int(row[1]),
+        relation_id=int(row[1]) if row[1] is not None else None,
         status=row[2],
         failure_reason=row[3],
         failure_message=row[4],

@@ -351,9 +351,13 @@ def run_mr_analysis_from_form(
     max_candidates: int | None = None,
     max_results_per_query: int | None = None,
     use_cache: bool = True,
+    persist_mr_run: bool | None = None,
     run_methods: bool = False,
 ) -> dict[str, Any]:
     """Run transient MR analysis from WebUI form values."""
+    if persist_mr_run is None:
+        persist_mr_run = relation_id is not None
+
     config = copy.deepcopy(load_runtime_config(project_root))
     gwas_config = config.setdefault("gwas", {})
     trait_search_config = gwas_config.setdefault("trait_search", {})
@@ -420,21 +424,7 @@ def run_mr_analysis_from_form(
         and config.get("ai", {}).get("enabled")
     ):
         ai_client = create_ai_client(config)
-    if relation_id is None:
-        result = run_mr_analysis(
-            exposure=exposure,
-            outcome=outcome,
-            search_client=client,
-            analysis_client=client if run_methods else None,
-            ai_client=ai_client,
-            config=config,
-            max_candidates=resolved_max_candidates,
-            max_results_per_query=max_results_per_query,
-            population=resolved_population,
-            use_cache=use_cache,
-            run_methods=run_methods,
-        )
-    else:
+    if persist_mr_run:
         with _write_connection(project_root) as connection:
             initialize_extraction_schema(connection)
             initialize_mr_schema(connection)
@@ -454,6 +444,21 @@ def run_mr_analysis_from_form(
                 persist=True,
                 run_methods=run_methods,
             )
+    else:
+        result = run_mr_analysis(
+            relation_id=relation_id,
+            exposure=exposure,
+            outcome=outcome,
+            search_client=client,
+            analysis_client=client if run_methods else None,
+            ai_client=ai_client,
+            config=config,
+            max_candidates=resolved_max_candidates,
+            max_results_per_query=max_results_per_query,
+            population=resolved_population,
+            use_cache=use_cache,
+            run_methods=run_methods,
+        )
     return {
         **_mr_workflow_summary(result, client.last_allowance_headers),
         "relation": relation_context,
@@ -486,6 +491,7 @@ def mr_analysis_page_data(
             relation.get("outcome_normalized_name", "") if relation else ""
         ),
         "evidence_text": relation.get("evidence_text", "") if relation else "",
+        "persist_mr_run": relation is not None,
     }
 
 
@@ -723,7 +729,11 @@ def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
                 **_row_dict(run),
                 "config": _json_loads_mapping(run["config_json"]),
             },
-            "relation": _relation_context(connection, int(run["relation_id"])),
+            "relation": (
+                _relation_context(connection, int(run["relation_id"]))
+                if run["relation_id"] is not None
+                else None
+            ),
             "selections": [_selection_detail(row) for row in selections],
             "instruments": [_row_dict(row) for row in instruments],
             "harmonized_snps": harmonized,
