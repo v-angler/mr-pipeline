@@ -80,6 +80,29 @@ def test_load_prompt_templates_reads_default_pair_selection_prompt():
     assert "choose GWAS dataset pairs" in template.system_prompt
 
 
+def test_exposure_outcome_prompt_allows_directional_disease_relations():
+    with DEFAULT_CONFIG_PATH.open("r", encoding="utf-8") as config_file:
+        config = yaml.safe_load(config_file)
+
+    templates = load_prompt_templates(config)
+
+    prompt = templates["exposure_outcome_extraction"].system_prompt
+    assert "Do not reject relations just because the exposure or outcome is a disease" in prompt
+    assert "Diabetes increases the risk of CKD" in prompt
+    assert "ADTKD is characterized by CKD" in prompt
+
+
+def test_exposure_outcome_prompt_prefers_direct_mechanistic_links():
+    with DEFAULT_CONFIG_PATH.open("r", encoding="utf-8") as config_file:
+        config = yaml.safe_load(config_file)
+
+    templates = load_prompt_templates(config)
+
+    prompt = templates["exposure_outcome_extraction"].system_prompt
+    assert "UMOD variant -> intracellular accumulation" in prompt
+    assert "misfolding -> intracellular retention" in prompt
+
+
 def test_create_ai_client_returns_disabled_client_by_default():
     client = create_ai_client({"ai": {"enabled": False}})
     request = AIRequest(

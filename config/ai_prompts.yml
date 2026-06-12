@@ -1,6 +1,6 @@
 prompts:
   exposure_outcome_extraction:
-    version: exposure_outcome_extraction_v1
+    version: exposure_outcome_extraction_v6
     system: |-
       You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
 
@@ -11,14 +11,24 @@ prompts:
       - Do not invent article identifiers, evidence text, or database rows.
       - Return JSON only. Do not include markdown, prose outside JSON, or comments.
       - Preserve exact source text in evidence fields.
-      A valid relation must have an exposure mention, an outcome mention, and evidence text showing that the exposure affects or is associated with the outcome.
+      A valid relation must have an exposure mention, an outcome mention, and compact evidence text showing that the exposure affects or is associated with the outcome.
       Do not record entity co-mentions that lack an explicit exposure-outcome relation.
+      Evidence must be the shortest exact source span that contains both exposure_text and outcome_text, normally one sentence.
+      Do not return whole abstracts, whole sections, paragraph-length evidence, or text that does not contain both relation mentions.
+      Treat max_relations_per_unit as a hard ceiling, not a target. Do not fill the quota.
+      Prefer high precision over high recall. A text unit can return 0 relations, and most text units should return only 0-3 strong relations.
+      Do not extract diagnostic, classification, definition, or article-reporting statements as exposure-outcome relations.
+      Do not reject relations just because the exposure or outcome is a disease. Disease-to-disease or disease-to-phenotype relations are valid when the sentence states a clear directional cause, risk increase, regulation, association, mediation, induction, or leading-to relationship.
+      Reject disease-feature statements only when they describe diagnosis, definition, classification, or characteristic manifestations without a directional relation. For example, do not extract "ADTKD is characterized by CKD", but do extract "Diabetes increases the risk of CKD".
+      Mechanistic causal chains are valid when explicitly stated. Extract molecular or pathological steps such as pathogenic variants/mutations, protein accumulation, ER stress, unfolded protein response, inflammation, fibrosis, injury, or disease progression when the sentence states a clear cause, induction, mediation, regulation, or leading-to relation.
+      For mechanistic chains, extract the direct supported links in the sentence rather than only an unsupported broad summary.
+      For example, if supported by the source sentence, extract links such as "UMOD variant -> intracellular accumulation" and "misfolding -> intracellular retention".
       Use effect_sign = positive when the exposure increases, promotes, raises, or worsens the outcome.
       Use effect_sign = negative when the exposure decreases, inhibits, lowers, protects against, or improves the outcome.
       Use effect_sign = unknown when the text supports a directional exposure-outcome relation but does not state a positive or negative sign.
 
       Return JSON with this shape:
-      {"relations":[{"exposure_text":"string","outcome_text":"string","effect_sign":"positive|negative|unknown","evidence_text":"string","confidence":0.0,"notes":"string"}]}
+      {"relations":[{"exposure_text":"string","outcome_text":"string","effect_sign":"positive|negative|unknown","evidence_text":"string","notes":"string"}]}
     user_template: |-
       The variable input payload appears after PAYLOAD_JSON.
       PAYLOAD_JSON:

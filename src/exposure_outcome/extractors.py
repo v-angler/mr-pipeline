@@ -20,6 +20,10 @@ def select_extractor(method_type: str) -> Extractor:
         from .methods.rule_based import extract
 
         return extract
+    if method_type in {"ai", "llm"}:
+        from .methods.ai import extract
+
+        return extract
 
     raise ValueError(f"Unsupported extraction method: {method_type}")
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -111,4 +112,5 @@ class ExtractionResult:
     normalizations: list[EntityNormalization] = field(default_factory=list)
     relations: list[ExposureOutcomeRelation] = field(default_factory=list)
     evidence: list[RelationEvidence] = field(default_factory=list)
+    diagnostics: dict[str, Any] = field(default_factory=dict)
     status: str = "completed"
