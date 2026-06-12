@@ -84,6 +84,156 @@ def test_webui_primary_pages_render(tmp_path):
     asyncio.run(request_pages())
 
 
+def test_webui_extraction_page_offers_ai_method(tmp_path):
+    _write_config(tmp_path)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get("/extraction")
+            assert response.status_code == 200
+            assert '<option value="rule_based" selected>rule_based</option>' in (
+                response.text
+            )
+            assert '<option value="ai" >ai</option>' in response.text
+            assert 'data-extraction-method' in response.text
+            assert 'data-rule-based-option' in response.text
+            assert 'classList.toggle("is-hidden", aiSelected)' in response.text
+            assert 'field.disabled = aiSelected' in response.text
+
+    asyncio.run(request_page())
+
+
+def test_webui_extraction_ai_options_have_hidden_style():
+    styles = Path("src/webui/static/styles.css").read_text(encoding="utf-8")
+
+    assert "[data-rule-based-option].is-hidden" in styles
+    assert "display: none !important;" in styles
+
+
+def test_webui_extraction_page_shows_ai_diagnostics(tmp_path, monkeypatch):
+    _write_config(tmp_path)
+
+    def fake_run_plain_text_extraction(*args, **kwargs):
+        return {
+            "run_id": None,
+            "status": "completed",
+            "entity_count": 0,
+            "relation_count": 0,
+            "evidence_count": 0,
+            "normalization_count": 0,
+            "diagnostics": {
+                "text_unit_count": 1,
+                "ai_returned_relations": 2,
+                "considered_relations": 2,
+                "accepted_relations": 0,
+                "filtered_relations": 2,
+                "filter_reasons": {
+                    "missing_mentions_or_same_sentence_evidence": 2
+                },
+            },
+            "entities": [],
+            "relations": [],
+        }
+
+    monkeypatch.setattr(
+        webui_services,
+        "run_plain_text_extraction",
+        fake_run_plain_text_extraction,
+    )
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def submit_form():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.post(
+                "/extraction/plain-text",
+                data={"plain_text": "A causes B.", "method_type": "ai"},
+            )
+            assert response.status_code == 200
+            assert "AI extraction diagnostics" in response.text
+            assert "AI returned" in response.text
+            assert "Filtered" in response.text
+            assert "missing_mentions_or_same_sentence_evidence" in response.text
+
+    asyncio.run(submit_form())
+
+
+def test_webui_ai_extraction_omits_rule_based_options(tmp_path, monkeypatch):
+    _write_config(tmp_path)
+    captured = {}
+
+    def fake_extract_exposure_outcome_relations(**kwargs):
+        captured["method_type"] = kwargs["method_type"]
+        captured["extraction_config"] = kwargs["extraction_config"]
+        return ExtractionResult(run_id=None)
+
+    monkeypatch.setattr(
+        webui_services,
+        "extract_exposure_outcome_relations",
+        fake_extract_exposure_outcome_relations,
+    )
+
+    result = webui_services.run_plain_text_extraction(
+        tmp_path,
+        plain_text="Gut microbiota affects serum urate.",
+        method_type="ai",
+        min_confidence=0.9,
+        use_default_terms=True,
+        exposure_terms="gut microbiota",
+        outcome_terms="serum urate",
+    )
+
+    assert result["status"] == "completed"
+    assert captured["method_type"] == "ai"
+    assert captured["extraction_config"] == {}
+
+
+def test_webui_literature_detail_links_to_extraction(tmp_path):
+    literature_id = _write_literature_database(tmp_path)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get(f"/literature/{literature_id}")
+            assert response.status_code == 200
+            assert "Open in Extraction" in response.text
+            assert f'href="/extraction?literature_id={literature_id}"' in (
+                response.text
+            )
+
+    asyncio.run(request_page())
+
+
+def test_webui_extraction_page_prefills_literature_text(tmp_path):
+    literature_id = _write_literature_database(tmp_path)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get(f"/extraction?literature_id={literature_id}")
+            assert response.status_code == 200
+            assert f"Loaded 1 sections from Literature {literature_id}." in (
+                response.text
+            )
+            assert "Literature source" in response.text
+            assert f'href="/literature/{literature_id}"' in response.text
+            assert "Gut microbiota affects serum urate." in response.text
+
+    asyncio.run(request_page())
+
+
 def test_webui_mr_analysis_form_keeps_advanced_fields_blank(tmp_path):
     _write_config(tmp_path)
     app = create_app(project_root=tmp_path, start_datasette=False)
@@ -545,6 +695,34 @@ literature:
         encoding="utf-8",
     )
     return database_path
+
+
+def _write_literature_database(project_root: Path) -> int:
+    database_path = _write_config(project_root)
+    database_path.parent.mkdir(parents=True)
+    connection = sqlite3.connect(database_path)
+    initialize_literature_schema(connection)
+    literature_id = upsert_literature_record(
+        connection,
+        LiteratureRecord(
+            pmid="1",
+            pmcid=None,
+            doi=None,
+            title="Article 1",
+            available_text_level="abstract",
+            source_database="pubmed",
+            sections=[
+                LiteratureSection(
+                    title="Abstract",
+                    text="Gut microbiota affects serum urate.",
+                    order=1,
+                    section_type="abstract",
+                )
+            ],
+        ),
+    )
+    connection.close()
+    return literature_id
 
 
 def _write_relation_database(project_root: Path) -> int:

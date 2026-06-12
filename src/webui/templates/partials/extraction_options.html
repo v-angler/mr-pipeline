@@ -1,10 +1,11 @@
 <label>
   Method
-  <select name="method_type">
+  <select name="method_type" data-extraction-method>
     <option value="rule_based" {% if method_type == "rule_based" %}selected{% endif %}>rule_based</option>
+    <option value="ai" {% if method_type == "ai" %}selected{% endif %}>ai</option>
   </select>
 </label>
-<div class="form-row">
+<div class="form-row" data-rule-based-option>
   <label>
     Min confidence
     <input type="number" name="min_confidence" value="{{ min_confidence }}" min="0" max="1" step="0.05">
@@ -14,12 +15,11 @@
     Use default terms
   </label>
 </div>
-<label>
+<label data-rule-based-option>
   Extra exposure terms
   <textarea name="exposure_terms" rows="3">{{ exposure_terms }}</textarea>
 </label>
-<label>
+<label data-rule-based-option>
   Extra outcome terms
   <textarea name="outcome_terms" rows="3">{{ outcome_terms }}</textarea>
 </label>
-

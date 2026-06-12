@@ -9,7 +9,10 @@
       <h1>{{ record.title }}</h1>
       <p>PMID {{ record.pmid or "NA" }} · PMCID {{ record.pmcid or "NA" }} · {{ record.journal or "Unknown journal" }}</p>
     </div>
-    <span class="status-pill">{{ record.available_text_level }}</span>
+    <div class="heading-actions">
+      <a class="button-link" href="/extraction?literature_id={{ record.id }}">Open in Extraction</a>
+      <span class="status-pill">{{ record.available_text_level }}</span>
+    </div>
   </section>
 
   <section class="two-column">
@@ -51,4 +54,3 @@
   <section class="page-heading"><h1>Record {{ record_id }} not found</h1></section>
 {% endif %}
 {% endblock %}
-

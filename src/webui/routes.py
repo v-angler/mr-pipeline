@@ -115,9 +115,32 @@ async def literature_detail(request: Request, record_id: int) -> HTMLResponse:
 
 
 @router.get("/extraction", response_class=HTMLResponse)
-async def extraction_form(request: Request, message: str | None = None) -> HTMLResponse:
+async def extraction_form(
+    request: Request,
+    literature_id: int | None = Query(None),
+    message: str | None = None,
+) -> HTMLResponse:
     """Render extraction controls."""
-    return _render_extraction(request, {"message": message})
+    extra: dict[str, Any] = {"message": message}
+    if literature_id is not None:
+        source = services.literature_extraction_source(
+            _project_root(request), literature_id
+        )
+        if source is None:
+            extra["error"] = f"Literature record {literature_id} not found."
+        else:
+            extra.update(
+                {
+                    "literature_source": source,
+                    "plain_text": source["plain_text"],
+                }
+            )
+            if message is None:
+                extra["message"] = (
+                    f"Loaded {source['text_section_count']} sections from "
+                    f"Literature {literature_id}."
+                )
+    return _render_extraction(request, extra)
 
 
 @router.post("/extraction/plain-text", response_class=HTMLResponse)
@@ -133,6 +156,7 @@ async def extraction_plain_text_submit(
     """Run transient extraction against pasted text."""
     try:
         result = services.run_plain_text_extraction(
+            _project_root(request),
             plain_text=plain_text,
             method_type=method_type,
             min_confidence=min_confidence,

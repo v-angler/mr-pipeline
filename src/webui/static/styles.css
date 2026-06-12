@@ -147,6 +147,14 @@ a:hover {
   margin-bottom: 22px;
 }
 
+.heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  align-items: center;
+}
+
 h1,
 h2,
 h3,
@@ -335,6 +343,10 @@ button:disabled {
   flex: 1 1 180px;
 }
 
+[data-rule-based-option].is-hidden {
+  display: none !important;
+}
+
 .advanced-options {
   margin: 4px 0 16px;
 }
@@ -453,6 +465,10 @@ tr:last-child td {
   border: 1px solid #b8d5e8;
   background: #eef7fc;
   color: #245a73;
+}
+
+.form-feedback {
+  margin: 4px 0 12px;
 }
 
 .record-block {

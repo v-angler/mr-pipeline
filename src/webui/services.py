@@ -247,7 +247,65 @@ def literature_record_detail(
         connection.close()
 
 
+def literature_extraction_source(
+    project_root: Path, record_id: int
+) -> dict[str, Any] | None:
+    """Build plain-text extraction input from one stored literature record."""
+    connection = _connect_existing(project_root)
+    if connection is None:
+        return None
+    try:
+        if not _table_exists(connection, "literature_records"):
+            return None
+        record = _safe_fetchone(
+            connection,
+            """
+            SELECT id, pmid, pmcid, doi, title
+            FROM literature_records
+            WHERE id = ?
+            """,
+            (record_id,),
+        )
+        if record is None:
+            return None
+        sections = [
+            _row_dict(row)
+            for row in _safe_fetchall(
+                connection,
+                """
+                SELECT section_type, section_order, section_title, section_text
+                FROM literature_sections
+                WHERE literature_id = ?
+                ORDER BY section_order
+                """,
+                (record_id,),
+            )
+        ]
+        text_parts = []
+        for section in sections:
+            text = (section.get("section_text") or "").strip()
+            if not text:
+                continue
+            heading = (
+                section.get("section_title")
+                or section.get("section_type")
+                or f"Section {section['section_order']}"
+            )
+            text_parts.append(f"{heading}\n{text}")
+        plain_text = "\n\n".join(text_parts)
+        return {
+            **_row_dict(record),
+            "section_count": len(sections),
+            "text_section_count": len(text_parts),
+            "character_count": len(plain_text),
+            "plain_text": plain_text,
+        }
+    finally:
+        connection.close()
+
+
 def run_plain_text_extraction(
+    project_root: Path,
     *,
     plain_text: str,
     method_type: str,
@@ -257,16 +315,20 @@ def run_plain_text_extraction(
     outcome_terms: str = "",
 ) -> dict[str, Any]:
     """Run transient extraction against pasted text."""
+    config = load_runtime_config(project_root)
     result = extract_exposure_outcome_relations(
         plain_text=plain_text,
         method_type=method_type,
+        config=config,
         extraction_config=_extraction_config(
+            method_type=method_type,
             min_confidence=min_confidence,
             use_default_terms=use_default_terms,
             exposure_terms=exposure_terms,
             outcome_terms=outcome_terms,
         ),
         persist=False,
+        project_root=project_root,
     )
     return _extraction_result_summary(result)
 
@@ -291,7 +353,9 @@ def run_database_extraction(
         result = extract_exposure_outcome_relations(
             connection,
             method_type=method_type,
+            config=config,
             extraction_config=_extraction_config(
+                method_type=method_type,
                 min_confidence=min_confidence,
                 use_default_terms=use_default_terms,
                 exposure_terms=exposure_terms,
@@ -301,6 +365,7 @@ def run_database_extraction(
             normalization_method_type=normalization_method_type,
             normalization_config=normalization_config,
             persist=True,
+            project_root=project_root,
         )
     return {
         **_extraction_result_summary(result),
@@ -1029,11 +1094,15 @@ def _section_preview(section: dict[str, Any], max_length: int = 900) -> dict[str
 
 def _extraction_config(
     *,
+    method_type: str,
     min_confidence: float,
     use_default_terms: bool,
     exposure_terms: str,
     outcome_terms: str,
 ) -> dict[str, Any]:
+    if method_type in {"ai", "llm"}:
+        return {}
+
     config: dict[str, Any] = {
         "min_confidence": min_confidence,
         "use_default_terms": use_default_terms,
@@ -1073,6 +1142,7 @@ def _extraction_result_summary(result) -> dict[str, Any]:
         "relation_count": len(result.relations),
         "evidence_count": len(result.evidence),
         "normalization_count": len(result.normalizations),
+        "diagnostics": result.diagnostics,
         "entities": [
             {
                 "entity_text": entity.entity_text,

@@ -12,19 +12,30 @@
 <section class="two-column">
   <div>
     <div class="section-title"><h2>Plain Text</h2></div>
-    <form class="tool-form" method="post" action="/extraction/plain-text">
+    {% if literature_source %}
+      <div class="context-box">
+        <strong>Literature source</strong>
+        <p>
+          <a href="/literature/{{ literature_source.id }}">{{ literature_source.title }}</a>
+          · {{ literature_source.text_section_count }} text sections
+          · {{ literature_source.character_count }} characters
+        </p>
+      </div>
+    {% endif %}
+    <form class="tool-form" method="post" action="/extraction/plain-text" data-running-message="Running plain text extraction...">
       <label>
         Text
         <textarea name="plain_text" rows="9">{{ plain_text }}</textarea>
       </label>
       {% include "partials/extraction_options.html" %}
+      <div class="notice running form-feedback" data-submit-feedback hidden>Running plain text extraction...</div>
       <button type="submit">Run plain text extraction</button>
     </form>
   </div>
 
   <div>
     <div class="section-title"><h2>Database Batch</h2></div>
-    <form class="tool-form" method="post" action="/extraction/database">
+    <form class="tool-form" method="post" action="/extraction/database" data-running-message="Running database extraction...">
       {% include "partials/extraction_options.html" %}
       <label class="check-row">
         <input type="checkbox" name="normalize_entities">
@@ -37,10 +48,53 @@
           <option value="gilda">gilda</option>
         </select>
       </label>
+      <div class="notice running form-feedback" data-submit-feedback hidden>Running database extraction...</div>
       <button type="submit">Run database extraction</button>
     </form>
   </div>
 </section>
+
+<script>
+  document.querySelectorAll(".tool-form").forEach((form) => {
+    const methodSelect = form.querySelector("[data-extraction-method]");
+    const ruleBasedOptions = form.querySelectorAll("[data-rule-based-option]");
+    if (!methodSelect || ruleBasedOptions.length === 0) {
+      return;
+    }
+
+    const syncMethodOptions = () => {
+      const aiSelected = methodSelect.value === "ai";
+      ruleBasedOptions.forEach((option) => {
+        option.hidden = aiSelected;
+        option.classList.toggle("is-hidden", aiSelected);
+        option.querySelectorAll("input, textarea, select").forEach((field) => {
+          field.disabled = aiSelected;
+        });
+      });
+    };
+
+    methodSelect.addEventListener("change", syncMethodOptions);
+    syncMethodOptions();
+  });
+
+  document.querySelectorAll(".tool-form").forEach((form) => {
+    const submitButton = form.querySelector('button[type="submit"]');
+    const feedback = form.querySelector("[data-submit-feedback]");
+    const runningMessage = form.dataset.runningMessage || "Running...";
+
+    form.addEventListener("submit", () => {
+      form.setAttribute("aria-busy", "true");
+      if (feedback) {
+        feedback.textContent = runningMessage;
+        feedback.hidden = false;
+      }
+      if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = "Running...";
+      }
+    });
+  });
+</script>
 
 {% if plain_text_result %}
   <section>
@@ -48,6 +102,36 @@
       <h2>Plain Text Result</h2>
       <span>{{ plain_text_result.relation_count }} relations · {{ plain_text_result.entity_count }} entities</span>
     </div>
+    {% if plain_text_result.diagnostics %}
+      <div class="context-box">
+        <strong>AI extraction diagnostics</strong>
+        <div class="metrics-grid compact-grid">
+          <div class="metric"><span>Text units</span><strong>{{ plain_text_result.diagnostics.text_unit_count }}</strong></div>
+          <div class="metric"><span>AI returned</span><strong>{{ plain_text_result.diagnostics.ai_returned_relations }}</strong></div>
+          <div class="metric"><span>Considered</span><strong>{{ plain_text_result.diagnostics.considered_relations }}</strong></div>
+          <div class="metric"><span>Accepted</span><strong>{{ plain_text_result.diagnostics.accepted_relations }}</strong></div>
+          <div class="metric"><span>Filtered</span><strong>{{ plain_text_result.diagnostics.filtered_relations }}</strong></div>
+        </div>
+        {% if plain_text_result.diagnostics.filter_reasons %}
+          <table class="compact-table">
+            <thead>
+              <tr>
+                <th>Filter reason</th>
+                <th>Count</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for reason, count in plain_text_result.diagnostics.filter_reasons.items() %}
+                <tr>
+                  <td>{{ reason }}</td>
+                  <td>{{ count }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% endif %}
+      </div>
+    {% endif %}
     {% include "partials/relation_table.html" with context %}
   </section>
 {% endif %}
@@ -84,4 +168,3 @@
   {% endif %}
 </section>
 {% endblock %}
-
