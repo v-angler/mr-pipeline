@@ -35,8 +35,13 @@ repeat
 
   if (Text available?) then (yes)
     :Preprocess text units;
-    :Run biomedical NER;
-    :Identify exposure and outcome\nroles for candidate relations;
+    :Select extraction method\n(rule-based or AI);
+    if (AI extraction method?) then (yes)
+      :Build structured AI request\nfrom text unit and config;
+      :Parse JSON relations\nfrom AI response;
+    else (rule-based)
+      :Run term and trigger rules\nto identify candidates;
+    endif
 
     if (Exposure and outcome\ncandidates found?) then (yes)
       fork

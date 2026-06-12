@@ -31,8 +31,8 @@ package "src/exposure_outcome" as ExposureOutcome {
 
 package "src/exposure_outcome/methods" as Methods {
   component "rule_based.py" as RuleBased <<baseline>>
+  component "ai.py\nshared AI client\nstructured JSON extraction" as AIExtraction <<implemented>>
   component "transformer.py" as Transformer <<planned>>
-  component "llm.py" as LLM <<planned>>
 }
 
 package "src/exposure_outcome/normalization_methods" as NormalizationMethods {

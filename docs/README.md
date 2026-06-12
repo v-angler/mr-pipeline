@@ -165,3 +165,60 @@ pair should not be recorded as a relation.
 `relation_evidence` stores the evidence text span that supports a candidate
 relation, along with section provenance. The source article can be reached
 through `literature_sections.literature_id`.
+
+## AI Exposure/Outcome Extraction Prompt Principles
+
+The AI extractor should prioritize precision over recall. `max_relations_per_unit`
+is a hard ceiling, not a target number. It is valid for a text unit to return
+zero relations when the text does not contain a clear directional relation.
+Most text units should return only a few strong relations rather than filling
+the quota with weak background statements.
+
+The extractor should not record diagnosis, classification, definition, or
+article-reporting statements as exposure-outcome relations. Examples include
+statements such as genetic testing confirming a diagnosis, a paper reporting a
+case, or a disease being classified as a rare disorder. These statements describe
+clinical workflow, article content, or terminology rather than a biomedical
+exposure affecting an outcome.
+
+Disease entities should not be rejected just because they are diseases.
+Disease-to-disease and disease-to-phenotype relations are valid when the
+evidence states a clear directional cause, risk increase, regulation,
+association, mediation, induction, or leading-to relationship. For example,
+`Diabetes increases the risk of CKD` is a valid relation.
+
+Disease-feature statements should be rejected only when they describe diagnosis,
+definition, classification, or characteristic manifestations without a
+directional relation. Sentences using patterns such as "characterized by",
+"defined by", "clinical features include", or similar wording usually describe
+a disease phenotype or definition. For example, `ADTKD is characterized by CKD`
+should not be extracted unless the same evidence span also states a clear
+directional relation relevant to exposure-outcome analysis.
+
+Mechanistic causal chains are allowed when they are explicitly supported by the
+text. A mechanism sentence may describe several linked biological steps, such as
+pathogenic variants causing protein accumulation, protein accumulation inducing
+endoplasmic reticulum stress, and endoplasmic reticulum stress leading to
+fibrosis. These direct mechanistic links can be stored as candidate relations
+because they preserve the local biological pathway described by the article.
+For the ADTKD-UMOD example, useful direct links include `UMOD variant ->
+intracellular accumulation` and `misfolding -> intracellular retention` when
+the source sentence explicitly supports them.
+
+For mechanistic chains, prefer direct links supported by the evidence sentence
+over unsupported broad summaries. For example, if a sentence supports:
+
+```text
+UMOD pathogenic variants -> intracellular accumulation of mutant uromodulin
+intracellular accumulation of mutant uromodulin -> endoplasmic reticulum stress
+endoplasmic reticulum stress -> interstitial fibrosis
+```
+
+those links are more useful than a broad relation such as:
+
+```text
+ADTKD-UMOD -> interstitial fibrosis
+```
+
+The broad relation may be too close to a disease definition and can hide the
+actual mechanism that the evidence sentence describes.

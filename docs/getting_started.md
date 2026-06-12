@@ -124,6 +124,14 @@ Run `tests/notebooks/exposure_outcome_rule_based_database.ipynb` to read stored
 entities, relations, evidence, and run metadata back to the same database.
 Repeated runs create new `extraction_runs` rows.
 
+## AI-Assisted Extraction
+
+The Stage 2 extractor also supports `method_type="ai"`. It uses the shared
+AI client and the `exposure_outcome_extraction` prompt configured in
+`config/ai_prompts.yml`, then validates returned JSON against source text before
+creating entities, relations, evidence, and offsets. Configure the provider in
+`config/local.yml` before running this method.
+
 ## Full Pipeline Test
 
 To test literature retrieval, rule-based extraction, and optional entity

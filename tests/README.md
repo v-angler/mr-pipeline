@@ -42,6 +42,8 @@ Gilda runtime thresholds and namespace preferences are configured under
 `entity_normalization.gilda` in `config/default.yml`. Gilda-specific mention
 rewrite and review rules are stored separately in
 `config/entity_normalization/gilda_rules.yml`.
+AI-assisted extraction is available as `method_type="ai"` and uses the shared
+`exposure_outcome_extraction` prompt in `config/ai_prompts.yml`.
 
 Copy `notebooks/literature_retrieval.example.ipynb` to
 `notebooks/literature_retrieval.ipynb` for local literature retrieval runs. The
