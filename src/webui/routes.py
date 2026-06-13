@@ -538,7 +538,7 @@ def _render_mr_analysis(
         "max_results_per_query": "",
         "use_cache": True,
         "persist_mr_run": relation_id is not None,
-        "run_methods": False,
+        "run_methods": True,
     }
     context.update(relation_context)
     if extra:

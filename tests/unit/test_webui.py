@@ -308,6 +308,8 @@ def test_webui_mr_analysis_form_keeps_advanced_fields_blank(tmp_path):
             persist_input = _html_input(response.text, 'name="persist_mr_run"')
             assert "checked" not in persist_input
             assert "disabled" not in persist_input
+            run_methods_input = _html_input(response.text, 'name="run_methods"')
+            assert "checked" in run_methods_input
 
     asyncio.run(request_page())
 
