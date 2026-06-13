@@ -1,0 +1,63 @@
+@startuml entity-normalization-ai-activity
+title AI-Assisted Entity Normalization Activity Diagram
+
+skinparam shadowing false
+
+start
+
+:Load normalization run config;
+:Load extracted entity mentions\nwith local evidence context;
+
+repeat
+  :Select next extracted entity mention;
+  :Load previous accepted normalization\nresults for matching entity text;
+  :Run Gilda with original mention\nand configured text variants;
+  :Record initial grounding attempt\nwith query terms and candidates;
+  :Build normalization candidate set\nfrom Gilda and previous accepted results;
+
+  if (Top Gilda candidate meets\ndirect_accept_score?) then (yes)
+    :Create entity_normalizations row\nwith selected ontology source/id,\nnormalized name, and status accepted;
+  else (needs AI review)
+    :Set retry_round = 0;
+    :Set review_status = pending;
+    :Initialize AI review history;
+
+    repeat
+      :Build AI review payload with\nmention, evidence context,\nprevious results, candidates,\ngrounding attempts, and review history;
+      :Ask AI to select an acceptable\ncandidate or mark unresolved;
+      :Append AI decision and reasoning\nto review history;
+
+      if (AI accepted a candidate?) then (yes)
+        :Set review_status = accepted;
+      else (unresolved)
+        if (retry_round < max_retry_rounds?) then (yes)
+          :Ask AI for equivalent retry terms\nusing previous queries,\nrejected candidates, and reasoning;
+
+          if (AI returned retry terms?) then (yes)
+            :Increment retry_round;
+            :Run Gilda with retry terms;
+            :Record retry grounding attempt\nwith query terms and candidates;
+            :Merge new Gilda candidates\ninto candidate set;
+          else (no)
+            :Set review_status = unresolved;
+          endif
+        else (no)
+          :Set review_status = unresolved;
+        endif
+      endif
+    repeat while (review_status is pending?) is (yes) not (no)
+
+    if (review_status is accepted?) then (yes)
+      :Create entity_normalizations row\nwith selected ontology source/id,\nnormalized name, and status accepted;
+    else (unresolved)
+      :Create entity_normalizations row\nwith empty concept fields\nand status unresolved;
+    endif
+  endif
+
+repeat while (More entity mentions?) is (yes) not (no)
+
+:Finish normalization run metadata;
+
+stop
+
+@enduml

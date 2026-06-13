@@ -34,6 +34,8 @@ MR pipeline.
   exposure/outcome extraction.
 - `uml/exposure_outcome_component.puml`: planned component diagram for Stage 2
   exposure/outcome extraction.
+- `uml/entity_normalization_ai_activity.puml`: activity diagram for
+  AI-assisted Gilda entity normalization review and retry.
 - `uml/mr_analysis_activity.puml`: activity diagram for converting accepted
   exposure-outcome relations into Genal-based MR analyses.
 - `uml/webui_component.puml`: component diagram for the local FastAPI/Jinja2/HTMX
@@ -140,6 +142,22 @@ sections, so this table stores mentions rather than a global concept catalog.
 methods such as Gilda or QuickUMLS. Normalization results are kept separate
 from extracted mentions so multiple methods can be compared against the same
 `extracted_entities` row.
+
+AI-assisted normalization should initially use a binary review status:
+`accepted` when AI confirms one candidate ontology concept, and `unresolved`
+when no candidate should be used automatically. `unresolved` is intentionally
+neutral and may later be split into more specific states such as rejected,
+no-match, uncertain, or retry-exhausted. AI must not invent ontology
+identifiers; it may only select from Gilda or previously accepted normalization
+results, or generate equivalent retry terms for another Gilda search.
+Very high-confidence Gilda candidates can bypass AI review when they meet
+`entity_normalization.ai_gilda.direct_accept_score` in `config/default.yml`.
+AI-assisted retry is limited by
+`entity_normalization.ai_gilda.max_retry_rounds`; Gilda retry term count is not
+separately limited because terms are only used as additional grounding queries.
+Each retry should include accumulated grounding attempts and AI review history,
+including previous query terms, returned candidates, rejected candidates, and
+the reasoning summary that made the previous round unresolved.
 
 Manual review is no longer part of the planned workflow. Review and reranking
 steps should be handled by AI components that write machine-readable decisions,
