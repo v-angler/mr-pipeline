@@ -840,6 +840,9 @@ def list_relations(
     try:
         if not _table_exists(connection, "exposure_outcome_relations"):
             return []
+        normalization_select, normalization_joins = _relation_normalization_sql(
+            connection
+        )
         where = ""
         params: tuple[Any, ...]
         if extraction_run_id is None:
@@ -861,6 +864,7 @@ def list_relations(
                 relation_evidence.evidence_text,
                 literature_records.title,
                 literature_sections.section_title
+                {normalization_select}
             FROM exposure_outcome_relations
             JOIN extracted_entities AS exposure
                 ON exposure.id = exposure_outcome_relations.exposure_entity_id
@@ -872,15 +876,76 @@ def list_relations(
                 ON literature_sections.id = relation_evidence.section_id
             LEFT JOIN literature_records
                 ON literature_records.id = literature_sections.literature_id
+            {normalization_joins}
             {where}
             ORDER BY exposure_outcome_relations.id DESC
             LIMIT ?
             """,
             params,
         )
-        return [_row_dict(row) for row in rows]
+        return [_relation_list_detail(row) for row in rows]
     finally:
         connection.close()
+
+
+def _relation_normalization_sql(connection: sqlite3.Connection) -> tuple[str, str]:
+    if not _table_exists(connection, "entity_normalizations"):
+        return (
+            """
+                , NULL AS exposure_normalized_name
+                , NULL AS exposure_ontology_source
+                , NULL AS exposure_ontology_id
+                , NULL AS exposure_normalization_score
+                , NULL AS exposure_match_status
+                , NULL AS outcome_normalized_name
+                , NULL AS outcome_ontology_source
+                , NULL AS outcome_ontology_id
+                , NULL AS outcome_normalization_score
+                , NULL AS outcome_match_status""",
+            "",
+        )
+    return (
+        """
+                , exposure_normalization.normalized_name AS exposure_normalized_name
+                , exposure_normalization.ontology_source AS exposure_ontology_source
+                , exposure_normalization.ontology_id AS exposure_ontology_id
+                , exposure_normalization.score AS exposure_normalization_score
+                , exposure_normalization.match_status AS exposure_match_status
+                , outcome_normalization.normalized_name AS outcome_normalized_name
+                , outcome_normalization.ontology_source AS outcome_ontology_source
+                , outcome_normalization.ontology_id AS outcome_ontology_id
+                , outcome_normalization.score AS outcome_normalization_score
+                , outcome_normalization.match_status AS outcome_match_status""",
+        """
+            LEFT JOIN entity_normalizations AS exposure_normalization
+                ON exposure_normalization.id = (
+                    SELECT MAX(entity_normalizations.id)
+                    FROM entity_normalizations
+                    WHERE entity_normalizations.entity_id = exposure.id
+                )
+            LEFT JOIN entity_normalizations AS outcome_normalization
+                ON outcome_normalization.id = (
+                    SELECT MAX(entity_normalizations.id)
+                    FROM entity_normalizations
+                    WHERE entity_normalizations.entity_id = outcome.id
+                )""",
+    )
+
+
+def _relation_list_detail(row: sqlite3.Row) -> dict[str, Any]:
+    relation = _row_dict(row)
+    missing: list[str] = []
+    if not _has_text(relation.get("exposure_normalized_name")):
+        missing.append("missing exposure normalization")
+    if not _has_text(relation.get("outcome_normalized_name")):
+        missing.append("missing outcome normalization")
+    relation["mr_readiness"] = "ready" if not missing else "not_ready"
+    relation["mr_readiness_reasons"] = missing
+    return relation
+
+
+def _has_text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
 
 
 def _relation_context(

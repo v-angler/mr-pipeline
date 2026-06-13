@@ -5,7 +5,7 @@
 <section class="page-heading">
   <div>
     <h1>Relations</h1>
-    <p>Exposure-outcome candidates and evidence</p>
+    <p>Relation review, normalization status, and MR readiness</p>
   </div>
 </section>
 
@@ -31,6 +31,7 @@
         <th>Sign</th>
         <th>Confidence</th>
         <th>Evidence</th>
+        <th>MR readiness</th>
         <th>MR</th>
       </tr>
     </thead>
@@ -39,11 +40,53 @@
         <tr>
           <td>{{ relation.id }}</td>
           <td>{{ relation.extraction_run_id }}</td>
-          <td>{{ relation.exposure_text }}</td>
-          <td>{{ relation.outcome_text }}</td>
+          <td>
+            <strong>{{ relation.exposure_text }}</strong>
+            {% if relation.exposure_normalized_name %}
+              <p class="meta">normalized: {{ relation.exposure_normalized_name }}</p>
+              <p class="meta">
+                {{ relation.exposure_ontology_source or "source unknown" }}{% if relation.exposure_ontology_id %}:{{ relation.exposure_ontology_id }}{% endif %}
+                {% if relation.exposure_normalization_score is not none %}
+                  · score {{ "%.2f"|format(relation.exposure_normalization_score) }}
+                {% endif %}
+                {% if relation.exposure_match_status %}
+                  · {{ relation.exposure_match_status }}
+                {% endif %}
+              </p>
+            {% else %}
+              <p class="meta">normalization missing</p>
+            {% endif %}
+          </td>
+          <td>
+            <strong>{{ relation.outcome_text }}</strong>
+            {% if relation.outcome_normalized_name %}
+              <p class="meta">normalized: {{ relation.outcome_normalized_name }}</p>
+              <p class="meta">
+                {{ relation.outcome_ontology_source or "source unknown" }}{% if relation.outcome_ontology_id %}:{{ relation.outcome_ontology_id }}{% endif %}
+                {% if relation.outcome_normalization_score is not none %}
+                  · score {{ "%.2f"|format(relation.outcome_normalization_score) }}
+                {% endif %}
+                {% if relation.outcome_match_status %}
+                  · {{ relation.outcome_match_status }}
+                {% endif %}
+              </p>
+            {% else %}
+              <p class="meta">normalization missing</p>
+            {% endif %}
+          </td>
           <td>{{ relation.effect_sign }}</td>
           <td>{{ "%.2f"|format(relation.confidence) }}</td>
           <td>{{ relation.evidence_text or "" }}</td>
+          <td>
+            {% if relation.mr_readiness == "ready" %}
+              <span class="status-pill ok compact">ready</span>
+            {% else %}
+              <span class="status-pill muted compact">not ready</span>
+              {% for reason in relation.mr_readiness_reasons %}
+                <p class="meta">{{ reason }}</p>
+              {% endfor %}
+            {% endif %}
+          </td>
           <td><a href="/mr-analysis?relation_id={{ relation.id }}">Run MR</a></td>
         </tr>
       {% endfor %}

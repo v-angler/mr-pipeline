@@ -8,10 +8,13 @@ import httpx
 
 from exposure_outcome.database import (
     create_extraction_run,
+    create_normalization_run,
     initialize_extraction_schema,
+    store_entity_normalizations,
     store_extraction_results,
 )
 from exposure_outcome.models import (
+    EntityNormalization,
     ExtractedEntity,
     ExtractionResult,
     ExposureOutcomeRelation,
@@ -351,6 +354,39 @@ def test_webui_mr_analysis_population_options_use_local_gwas_datasets(tmp_path):
             assert response.status_code == 200
             assert '<option value="East Asian"></option>' in response.text
             assert '<option value="European"></option>' in response.text
+
+    asyncio.run(request_page())
+
+
+def test_webui_relations_show_normalization_and_mr_readiness(tmp_path):
+    relation_id = _write_relation_database(tmp_path)
+    _write_relation_normalizations(tmp_path, relation_id)
+
+    relations = webui_services.list_relations(tmp_path)
+
+    assert relations[0]["mr_readiness"] == "ready"
+    assert relations[0]["exposure_normalized_name"] == "Gastrointestinal Microbiome"
+    assert relations[0]["outcome_normalized_name"] == "Urate"
+    assert relations[0]["exposure_ontology_source"] == "MESH"
+    assert relations[0]["outcome_match_status"] == "accepted"
+
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get("/relations")
+            assert response.status_code == 200
+            assert "Gastrointestinal Microbiome" in response.text
+            assert "MESH:D000069196" in response.text
+            assert "Urate" in response.text
+            assert "CHEBI:CHEBI:27226" in response.text
+            assert "score 0.90" in response.text
+            assert "accepted" in response.text
+            assert "ready" in response.text
+            assert f"/mr-analysis?relation_id={relation_id}" in response.text
 
     asyncio.run(request_page())
 
@@ -841,6 +877,90 @@ def _write_relation_database(project_root: Path) -> int:
     ).fetchone()[0]
     connection.close()
     return int(relation_id)
+
+
+def _write_relation_normalizations(project_root: Path, relation_id: int) -> None:
+    database_path = project_root / "data/pipeline.db"
+    connection = sqlite3.connect(database_path)
+    try:
+        row = connection.execute(
+            """
+            SELECT
+                exposure_outcome_relations.extraction_run_id,
+                exposure.id AS exposure_entity_id,
+                exposure.entity_text AS exposure_text,
+                outcome.id AS outcome_entity_id,
+                outcome.entity_text AS outcome_text
+            FROM exposure_outcome_relations
+            JOIN extracted_entities AS exposure
+                ON exposure.id = exposure_outcome_relations.exposure_entity_id
+            JOIN extracted_entities AS outcome
+                ON outcome.id = exposure_outcome_relations.outcome_entity_id
+            WHERE exposure_outcome_relations.id = ?
+            """,
+            (relation_id,),
+        ).fetchone()
+        assert row is not None
+        run_id = create_normalization_run(
+            connection,
+            extraction_run_id=row[0],
+            method_type="gilda",
+            normalizer_name="gilda",
+            normalizer_version="test",
+            entity_count=2,
+        )
+        text_unit = TextUnit(
+            literature_id=1,
+            section_id=1,
+            label="Article 1: Abstract",
+            text="Gut microbiota affects serum urate.",
+        )
+        exposure = ExtractedEntity(
+            entity_text=row[2],
+            start_offset=0,
+            end_offset=len(row[2]),
+            confidence=0.9,
+            text_unit=text_unit,
+            id=row[1],
+        )
+        outcome = ExtractedEntity(
+            entity_text=row[4],
+            start_offset=23,
+            end_offset=23 + len(row[4]),
+            confidence=0.9,
+            text_unit=text_unit,
+            id=row[3],
+        )
+        store_entity_normalizations(
+            connection,
+            [
+                EntityNormalization(
+                    entity=exposure,
+                    normalizer_name="gilda",
+                    normalizer_version="test",
+                    matched_text="gut microbiota",
+                    normalized_name="Gastrointestinal Microbiome",
+                    ontology_source="MESH",
+                    ontology_id="D000069196",
+                    score=0.9,
+                    match_status="accepted",
+                ),
+                EntityNormalization(
+                    entity=outcome,
+                    normalizer_name="gilda",
+                    normalizer_version="test",
+                    matched_text="serum urate",
+                    normalized_name="Urate",
+                    ontology_source="CHEBI",
+                    ontology_id="CHEBI:27226",
+                    score=0.95,
+                    match_status="accepted",
+                ),
+            ],
+            run_id,
+        )
+    finally:
+        connection.close()
 
 
 def _fake_trait_match(entity_text: str, dataset_id: str, trait_name: str) -> dict:

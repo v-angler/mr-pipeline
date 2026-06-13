@@ -28,6 +28,11 @@ compared across methods.
 
 ## Open Implementation Work
 
+- Add AI reranking/review for entity normalization after Gilda or other
+  candidate generators. The AI step should use the original mention, local
+  evidence context, matched text, normalized name, ontology source/id, and score
+  to return a structured decision such as `accepted`, `needs_review`, `wrong`,
+  or `no_match`.
 - Add task prompts for relation review and MR result interpretation under
   `config/ai_prompts.yml`.
 - Add a shared AI review service that can be called by extraction,
