@@ -164,10 +164,20 @@ def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
     connection.commit()
 
 
-def load_extraction_records(connection: sqlite3.Connection) -> list[TextUnit]:
+def load_extraction_records(
+    connection: sqlite3.Connection,
+    *,
+    literature_id: int | None = None,
+) -> list[TextUnit]:
     """Load persisted literature sections as Stage 2 extraction text units."""
+    where_clause = ""
+    params: tuple[int, ...] = ()
+    if literature_id is not None:
+        where_clause = "WHERE literature_records.id = ?"
+        params = (literature_id,)
+
     rows = connection.execute(
-        """
+        f"""
         SELECT
             literature_records.id,
             literature_sections.id,
@@ -177,8 +187,10 @@ def load_extraction_records(connection: sqlite3.Connection) -> list[TextUnit]:
         FROM literature_records
         JOIN literature_sections
             ON literature_sections.literature_id = literature_records.id
+        {where_clause}
         ORDER BY literature_records.id, literature_sections.section_order
-        """
+        """,
+        params,
     ).fetchall()
     return [
         TextUnit(

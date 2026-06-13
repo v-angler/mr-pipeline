@@ -10,7 +10,7 @@
       <p>PMID {{ record.pmid or "NA" }} · PMCID {{ record.pmcid or "NA" }} · {{ record.journal or "Unknown journal" }}</p>
     </div>
     <div class="heading-actions">
-      <a class="button-link" href="/extraction?literature_id={{ record.id }}">Open in Extraction</a>
+      <a class="button-link" href="/extraction/database?literature_id={{ record.id }}">Open in Extraction</a>
       <span class="status-pill">{{ record.available_text_level }}</span>
     </div>
   </section>

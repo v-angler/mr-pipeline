@@ -120,7 +120,7 @@ async def extraction_form(
     literature_id: int | None = Query(None),
     message: str | None = None,
 ) -> HTMLResponse:
-    """Render extraction controls."""
+    """Render persisted database extraction controls."""
     extra: dict[str, Any] = {"message": message}
     if literature_id is not None:
         source = services.literature_extraction_source(
@@ -132,15 +132,33 @@ async def extraction_form(
             extra.update(
                 {
                     "literature_source": source,
-                    "plain_text": source["plain_text"],
                 }
             )
             if message is None:
                 extra["message"] = (
-                    f"Loaded {source['text_section_count']} sections from "
-                    f"Literature {literature_id}."
+                    f"Ready to run persisted extraction over "
+                    f"{source['text_section_count']} sections from Literature {literature_id}."
                 )
     return _render_extraction(request, extra)
+
+
+@router.get("/extraction/database", response_class=HTMLResponse)
+async def extraction_database_form(
+    request: Request,
+    literature_id: int | None = Query(None),
+    message: str | None = None,
+) -> HTMLResponse:
+    """Render persisted database extraction controls."""
+    return await extraction_form(request, literature_id=literature_id, message=message)
+
+
+@router.get("/extraction/plain-text", response_class=HTMLResponse)
+async def extraction_plain_text_form(
+    request: Request,
+    message: str | None = None,
+) -> HTMLResponse:
+    """Render transient plain-text extraction preview controls."""
+    return _render_plain_text_extraction(request, {"message": message})
 
 
 @router.post("/extraction/plain-text", response_class=HTMLResponse)
@@ -164,7 +182,7 @@ async def extraction_plain_text_submit(
             exposure_terms=exposure_terms,
             outcome_terms=outcome_terms,
         )
-        return _render_extraction(
+        return _render_plain_text_extraction(
             request,
             {
                 "message": "Plain text extraction completed.",
@@ -178,7 +196,7 @@ async def extraction_plain_text_submit(
             },
         )
     except Exception as error:
-        return _render_extraction(
+        return _render_plain_text_extraction(
             request,
             {
                 "error": str(error),
@@ -195,6 +213,7 @@ async def extraction_plain_text_submit(
 @router.post("/extraction/database")
 async def extraction_database_submit(
     request: Request,
+    literature_id: int | None = Form(None),
     method_type: str = Form("rule_based"),
     min_confidence: float = Form(0.5),
     use_default_terms: bool = Form(False),
@@ -214,6 +233,7 @@ async def extraction_database_submit(
             outcome_terms=outcome_terms,
             normalize_entities=normalize_entities,
             normalization_method_type=normalization_method_type,
+            literature_id=literature_id,
         )
         message = (
             f"Extraction run {result['run_id']} completed with "
@@ -221,7 +241,12 @@ async def extraction_database_submit(
         )
         return _redirect("/runs", message=message)
     except Exception as error:
-        return _redirect("/extraction", error=str(error))
+        target = (
+            f"/extraction/database?literature_id={literature_id}"
+            if literature_id is not None
+            else "/extraction/database"
+        )
+        return _redirect(target, error=str(error))
 
 
 @router.get("/normalization", response_class=HTMLResponse)
@@ -452,6 +477,22 @@ def _render_extraction(
     return _render(request, "extraction.html", context)
 
 
+def _render_plain_text_extraction(
+    request: Request, extra: dict[str, Any] | None = None
+) -> HTMLResponse:
+    context = {
+        "plain_text": "",
+        "method_type": "rule_based",
+        "min_confidence": 0.5,
+        "use_default_terms": True,
+        "exposure_terms": "",
+        "outcome_terms": "",
+    }
+    if extra:
+        context.update(extra)
+    return _render(request, "extraction_plain_text.html", context)
+
+
 def _render_normalization(
     request: Request,
     *,
@@ -522,7 +563,8 @@ def _render(
                 "href": None,
                 "children": [
                     ("/literature-retrieval", "Literature Retrieval"),
-                    ("/extraction", "Extraction"),
+                    ("/extraction", "Database Extraction"),
+                    ("/extraction/plain-text", "Plain Text Preview"),
                     ("/normalization", "Normalization"),
                     ("/mr-analysis", "MR Analysis"),
                 ],

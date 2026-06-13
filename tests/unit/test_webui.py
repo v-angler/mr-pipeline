@@ -71,6 +71,8 @@ def test_webui_primary_pages_render(tmp_path):
                 "/",
                 "/literature",
                 "/extraction",
+                "/extraction/database",
+                "/extraction/plain-text",
                 "/normalization",
                 "/mr-analysis",
                 "/runs",
@@ -194,6 +196,33 @@ def test_webui_ai_extraction_omits_rule_based_options(tmp_path, monkeypatch):
     assert captured["extraction_config"] == {}
 
 
+def test_webui_database_extraction_passes_literature_filter(tmp_path, monkeypatch):
+    _write_literature_database(tmp_path)
+    captured = {}
+
+    def fake_extract_exposure_outcome_relations(connection, **kwargs):
+        captured["literature_id"] = kwargs["literature_id"]
+        captured["persist"] = kwargs["persist"]
+        return ExtractionResult(run_id=7)
+
+    monkeypatch.setattr(
+        webui_services,
+        "extract_exposure_outcome_relations",
+        fake_extract_exposure_outcome_relations,
+    )
+
+    result = webui_services.run_database_extraction(
+        tmp_path,
+        method_type="rule_based",
+        min_confidence=0.5,
+        use_default_terms=True,
+        literature_id=3,
+    )
+
+    assert result["run_id"] == 7
+    assert captured == {"literature_id": 3, "persist": True}
+
+
 def test_webui_literature_detail_links_to_extraction(tmp_path):
     literature_id = _write_literature_database(tmp_path)
     app = create_app(project_root=tmp_path, start_datasette=False)
@@ -206,14 +235,15 @@ def test_webui_literature_detail_links_to_extraction(tmp_path):
             response = await client.get(f"/literature/{literature_id}")
             assert response.status_code == 200
             assert "Open in Extraction" in response.text
-            assert f'href="/extraction?literature_id={literature_id}"' in (
-                response.text
+            assert (
+                f'href="/extraction/database?literature_id={literature_id}"'
+                in response.text
             )
 
     asyncio.run(request_page())
 
 
-def test_webui_extraction_page_prefills_literature_text(tmp_path):
+def test_webui_database_extraction_page_targets_one_literature_record(tmp_path):
     literature_id = _write_literature_database(tmp_path)
     app = create_app(project_root=tmp_path, start_datasette=False)
 
@@ -222,14 +252,16 @@ def test_webui_extraction_page_prefills_literature_text(tmp_path):
         async with httpx.AsyncClient(
             transport=transport, base_url="http://testserver"
         ) as client:
-            response = await client.get(f"/extraction?literature_id={literature_id}")
-            assert response.status_code == 200
-            assert f"Loaded 1 sections from Literature {literature_id}." in (
-                response.text
+            response = await client.get(
+                f"/extraction/database?literature_id={literature_id}"
             )
+            assert response.status_code == 200
+            assert "Ready to run persisted extraction" in response.text
             assert "Literature source" in response.text
             assert f'href="/literature/{literature_id}"' in response.text
-            assert "Gut microbiota affects serum urate." in response.text
+            assert f'name="literature_id" value="{literature_id}"' in response.text
+            assert "Run persisted extraction for this article" in response.text
+            assert "Gut microbiota affects serum urate." not in response.text
 
     asyncio.run(request_page())
 

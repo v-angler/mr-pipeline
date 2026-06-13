@@ -1,57 +1,53 @@
 {% extends "base.html" %}
-{% block title %}Extraction · MR Pipeline{% endblock %}
+{% block title %}Database Extraction · MR Pipeline{% endblock %}
 
 {% block content %}
 <section class="page-heading">
   <div>
-    <h1>Extraction</h1>
-    <p>Plain text trial and database batch runs</p>
+    <h1>Database Extraction</h1>
+    <p>Run extraction over stored literature sections and save results to the database</p>
+  </div>
+  <div class="heading-actions">
+    <a class="button-link secondary" href="/extraction/plain-text">Plain text preview</a>
   </div>
 </section>
 
-<section class="two-column">
-  <div>
-    <div class="section-title"><h2>Plain Text</h2></div>
-    {% if literature_source %}
-      <div class="context-box">
-        <strong>Literature source</strong>
-        <p>
-          <a href="/literature/{{ literature_source.id }}">{{ literature_source.title }}</a>
-          · {{ literature_source.text_section_count }} text sections
-          · {{ literature_source.character_count }} characters
-        </p>
-      </div>
-    {% endif %}
-    <form class="tool-form" method="post" action="/extraction/plain-text" data-running-message="Running plain text extraction...">
-      <label>
-        Text
-        <textarea name="plain_text" rows="9">{{ plain_text }}</textarea>
-      </label>
-      {% include "partials/extraction_options.html" %}
-      <div class="notice running form-feedback" data-submit-feedback hidden>Running plain text extraction...</div>
-      <button type="submit">Run plain text extraction</button>
-    </form>
-  </div>
+{% if literature_source %}
+  <section>
+    <div class="context-box">
+      <strong>Literature source</strong>
+      <p>
+        <a href="/literature/{{ literature_source.id }}">{{ literature_source.title }}</a>
+        · {{ literature_source.text_section_count }} text sections
+        · {{ literature_source.character_count }} characters
+      </p>
+    </div>
+  </section>
+{% endif %}
 
-  <div>
-    <div class="section-title"><h2>Database Batch</h2></div>
-    <form class="tool-form" method="post" action="/extraction/database" data-running-message="Running database extraction...">
-      {% include "partials/extraction_options.html" %}
-      <label class="check-row">
-        <input type="checkbox" name="normalize_entities">
-        Normalize entities after extraction
-      </label>
-      <label>
-        Normalizer
-        <select name="normalization_method_type">
-          <option value="noop">noop</option>
-          <option value="gilda">gilda</option>
-        </select>
-      </label>
-      <div class="notice running form-feedback" data-submit-feedback hidden>Running database extraction...</div>
-      <button type="submit">Run database extraction</button>
-    </form>
-  </div>
+<section>
+  <div class="section-title"><h2>Persisted Database Batch</h2></div>
+  <form class="tool-form" method="post" action="/extraction/database" data-running-message="Running database extraction...">
+    {% if literature_source %}
+      <input type="hidden" name="literature_id" value="{{ literature_source.id }}">
+    {% endif %}
+    {% include "partials/extraction_options.html" %}
+    <label class="check-row">
+      <input type="checkbox" name="normalize_entities">
+      Normalize entities after extraction
+    </label>
+    <label>
+      Normalizer
+      <select name="normalization_method_type">
+        <option value="noop">noop</option>
+        <option value="gilda">gilda</option>
+      </select>
+    </label>
+    <div class="notice running form-feedback" data-submit-feedback hidden>Running database extraction...</div>
+    <button type="submit">
+      {% if literature_source %}Run persisted extraction for this article{% else %}Run database extraction{% endif %}
+    </button>
+  </form>
 </section>
 
 <script>
@@ -95,46 +91,6 @@
     });
   });
 </script>
-
-{% if plain_text_result %}
-  <section>
-    <div class="section-title">
-      <h2>Plain Text Result</h2>
-      <span>{{ plain_text_result.relation_count }} relations · {{ plain_text_result.entity_count }} entities</span>
-    </div>
-    {% if plain_text_result.diagnostics %}
-      <div class="context-box">
-        <strong>AI extraction diagnostics</strong>
-        <div class="metrics-grid compact-grid">
-          <div class="metric"><span>Text units</span><strong>{{ plain_text_result.diagnostics.text_unit_count }}</strong></div>
-          <div class="metric"><span>AI returned</span><strong>{{ plain_text_result.diagnostics.ai_returned_relations }}</strong></div>
-          <div class="metric"><span>Considered</span><strong>{{ plain_text_result.diagnostics.considered_relations }}</strong></div>
-          <div class="metric"><span>Accepted</span><strong>{{ plain_text_result.diagnostics.accepted_relations }}</strong></div>
-          <div class="metric"><span>Filtered</span><strong>{{ plain_text_result.diagnostics.filtered_relations }}</strong></div>
-        </div>
-        {% if plain_text_result.diagnostics.filter_reasons %}
-          <table class="compact-table">
-            <thead>
-              <tr>
-                <th>Filter reason</th>
-                <th>Count</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for reason, count in plain_text_result.diagnostics.filter_reasons.items() %}
-                <tr>
-                  <td>{{ reason }}</td>
-                  <td>{{ count }}</td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        {% endif %}
-      </div>
-    {% endif %}
-    {% include "partials/relation_table.html" with context %}
-  </section>
-{% endif %}
 
 <section>
   <div class="section-title"><h2>Recent Extraction Runs</h2><a href="/runs">All runs</a></div>

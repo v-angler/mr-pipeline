@@ -39,6 +39,7 @@ def extract_exposure_outcome_relations(
     ai_client: AIClient | None = None,
     persist: bool = True,
     model_name: str | None = None,
+    literature_id: int | None = None,
     project_root: Path | None = None,
 ) -> ExtractionResult:
     """Extract directional exposure/outcome relations from database or plain text input."""
@@ -80,6 +81,7 @@ def extract_exposure_outcome_relations(
                 normalizer=normalizer,
                 persist=persist,
                 model_name=model_name,
+                literature_id=literature_id,
             )
 
     return _extract_from_database(
@@ -96,6 +98,7 @@ def extract_exposure_outcome_relations(
         normalizer=normalizer,
         persist=persist,
         model_name=model_name,
+        literature_id=literature_id,
     )
 
 
@@ -148,10 +151,11 @@ def _extract_from_database(
     normalizer: Normalizer | None,
     persist: bool,
     model_name: str | None,
+    literature_id: int | None,
 ) -> ExtractionResult:
     """Run extraction against an open database connection."""
     initialize_extraction_schema(connection)
-    text_units = load_extraction_records(connection)
+    text_units = load_extraction_records(connection, literature_id=literature_id)
 
     if not persist:
         result = run_extractor(

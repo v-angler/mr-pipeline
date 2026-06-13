@@ -343,6 +343,7 @@ def run_database_extraction(
     outcome_terms: str = "",
     normalize_entities: bool = False,
     normalization_method_type: str = "noop",
+    literature_id: int | None = None,
 ) -> dict[str, Any]:
     """Run persisted extraction against stored literature sections."""
     config = load_runtime_config(project_root)
@@ -365,6 +366,7 @@ def run_database_extraction(
             normalization_method_type=normalization_method_type,
             normalization_config=normalization_config,
             persist=True,
+            literature_id=literature_id,
             project_root=project_root,
         )
     return {
