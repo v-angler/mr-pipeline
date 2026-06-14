@@ -68,6 +68,8 @@ def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
             ontology_id TEXT,
             score REAL,
             match_status TEXT NOT NULL,
+            selection_method TEXT,
+            reasoning_summary TEXT,
             created_at TEXT NOT NULL,
             FOREIGN KEY (normalization_run_id) REFERENCES normalization_runs(id) ON DELETE CASCADE,
             FOREIGN KEY (entity_id) REFERENCES extracted_entities(id) ON DELETE CASCADE
@@ -161,6 +163,18 @@ def initialize_extraction_schema(connection: sqlite3.Connection) -> None:
         column_name="normalization_run_id",
         column_definition="INTEGER",
     )
+    _ensure_column(
+        connection,
+        table_name="entity_normalizations",
+        column_name="selection_method",
+        column_definition="TEXT",
+    )
+    _ensure_column(
+        connection,
+        table_name="entity_normalizations",
+        column_name="reasoning_summary",
+        column_definition="TEXT",
+    )
     connection.commit()
 
 
@@ -237,7 +251,6 @@ def load_entities_for_normalization(
             literature_records.id,
             literature_records.title,
             literature_sections.section_title,
-            literature_sections.section_text,
             MIN(relation_evidence.evidence_text) AS context_text
         FROM extracted_entities
         JOIN literature_sections
@@ -265,7 +278,7 @@ def load_entities_for_normalization(
             literature_id=int(row[7]),
             section_id=int(row[2]),
             label=_text_unit_label(row[8], row[9]),
-            text=row[10],
+            text=row[10] or "",
         )
         entity = ExtractedEntity(
             entity_text=row[3],
@@ -278,7 +291,7 @@ def load_entities_for_normalization(
         targets.append(
             EntityNormalizationTarget(
                 entity=entity,
-                context_text=row[11],
+                context_text=row[10],
             )
         )
 
@@ -501,8 +514,9 @@ def store_entity_normalizations(
             """
             INSERT INTO entity_normalizations (
                 normalization_run_id, entity_id, matched_text, normalized_name,
-                ontology_source, ontology_id, score, match_status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ontology_source, ontology_id, score, match_status,
+                selection_method, reasoning_summary, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 normalization_run_id,
@@ -513,6 +527,8 @@ def store_entity_normalizations(
                 normalization.ontology_id,
                 normalization.score,
                 normalization.match_status,
+                normalization.selection_method,
+                normalization.reasoning_summary,
                 now,
             ),
         )

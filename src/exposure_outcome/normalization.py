@@ -17,7 +17,7 @@ from .database import (
     load_entities_for_normalization,
     store_entity_normalizations,
 )
-from .models import EntityNormalization
+from .models import EntityNormalization, EntityNormalizationTarget
 from .normalizers import Normalizer, run_normalizer
 
 
@@ -39,10 +39,7 @@ def normalize_extracted_entities(
 
     method_config = normalization_config
     if method_config is None:
-        method_config = (
-            (runtime_config or {}).get("entity_normalization", {})
-            .get(method_type, {})
-        )
+        method_config = _method_config(runtime_config or {}, method_type)
 
     if connection is None:
         if runtime_config is None:
@@ -53,6 +50,8 @@ def normalize_extracted_entities(
                 run_id=run_id,
                 method_type=method_type,
                 normalization_config=method_config,
+                runtime_config=runtime_config,
+                project_root=project_root,
                 normalizer=normalizer,
                 persist=persist,
             )
@@ -62,6 +61,8 @@ def normalize_extracted_entities(
         run_id=run_id,
         method_type=method_type,
         normalization_config=method_config,
+        runtime_config=runtime_config,
+        project_root=project_root,
         normalizer=normalizer,
         persist=persist,
     )
@@ -73,6 +74,8 @@ def _normalize_from_database(
     run_id: int | None,
     method_type: str,
     normalization_config: dict[str, Any] | None,
+    runtime_config: dict[str, Any] | None,
+    project_root: Path | None,
     normalizer: Normalizer | None,
     persist: bool,
 ) -> list[EntityNormalization]:
@@ -83,6 +86,15 @@ def _normalize_from_database(
         return []
 
     targets = load_entities_for_normalization(connection, selected_run_id)
+    normalizer_config = _normalizer_call_config(
+        connection,
+        run_id=selected_run_id,
+        method_type=method_type,
+        normalization_config=normalization_config,
+        runtime_config=runtime_config,
+        project_root=project_root,
+        targets=targets,
+    )
     normalization_run_id = None
     if persist:
         normalization_run_id = create_normalization_run(
@@ -97,7 +109,7 @@ def _normalize_from_database(
         normalizations = run_normalizer(
             targets,
             method_type=method_type,
-            config=normalization_config,
+            config=normalizer_config,
             normalizer=normalizer,
         )
     except Exception:
@@ -120,3 +132,112 @@ def _normalize_from_database(
         )
 
     return normalizations
+
+
+def _method_config(runtime_config: dict[str, Any], method_type: str) -> dict[str, Any]:
+    entity_config = runtime_config.get("entity_normalization", {})
+    if not isinstance(entity_config, dict):
+        return {}
+
+    method_config = dict(entity_config.get(method_type, {}) or {})
+    if method_type == "ai_gilda" and "gilda" not in method_config:
+        method_config["gilda"] = dict(entity_config.get("gilda", {}) or {})
+    return method_config
+
+
+def _normalizer_call_config(
+    connection: sqlite3.Connection,
+    *,
+    run_id: int,
+    method_type: str,
+    normalization_config: dict[str, Any] | None,
+    runtime_config: dict[str, Any] | None,
+    project_root: Path | None,
+    targets: list[EntityNormalizationTarget],
+) -> dict[str, Any] | None:
+    call_config = dict(normalization_config or {})
+    if method_type != "ai_gilda":
+        return call_config
+
+    if runtime_config is not None:
+        call_config["_runtime_config"] = runtime_config
+    if project_root is not None:
+        call_config["_project_root"] = project_root
+    call_config["_previous_accepted_by_text"] = _previous_accepted_by_text(
+        connection,
+        _target_entity_texts(targets),
+    )
+    return call_config
+
+
+def _previous_accepted_by_text(
+    connection: sqlite3.Connection,
+    entity_texts: list[str],
+) -> dict[str, list[dict[str, Any]]]:
+    keys = sorted({text.strip().lower() for text in entity_texts if text.strip()})
+    if not keys:
+        return {}
+
+    rows = []
+    for chunk in _chunks(keys, 500):
+        placeholders = ", ".join("?" for _ in chunk)
+        rows.extend(
+            connection.execute(
+                f"""
+                SELECT
+                    extracted_entities.entity_text,
+                    entity_normalizations.id,
+                    entity_normalizations.matched_text,
+                    entity_normalizations.normalized_name,
+                    entity_normalizations.ontology_source,
+                    entity_normalizations.ontology_id,
+                    entity_normalizations.score,
+                    entity_normalizations.match_status,
+                    entity_normalizations.selection_method,
+                    entity_normalizations.reasoning_summary
+                FROM entity_normalizations
+                JOIN extracted_entities
+                    ON extracted_entities.id = entity_normalizations.entity_id
+                WHERE entity_normalizations.match_status = 'accepted'
+                  AND entity_normalizations.normalized_name IS NOT NULL
+                  AND TRIM(entity_normalizations.normalized_name) != ''
+                  AND LOWER(TRIM(extracted_entities.entity_text)) IN ({placeholders})
+                ORDER BY entity_normalizations.id DESC
+                """,
+                tuple(chunk),
+            ).fetchall()
+        )
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    seen: set[tuple[str, str, str]] = set()
+    for row in rows:
+        key = str(row[0] or "").strip().lower()
+        if not key:
+            continue
+        concept_key = (key, str(row[4] or ""), str(row[5] or ""))
+        if concept_key in seen:
+            continue
+        seen.add(concept_key)
+        grouped.setdefault(key, []).append(
+            {
+                "id": row[1],
+                "matched_text": row[2],
+                "normalized_name": row[3],
+                "ontology_source": row[4],
+                "ontology_id": row[5],
+                "score": row[6],
+                "match_status": row[7],
+                "selection_method": row[8],
+                "reasoning_summary": row[9],
+            }
+        )
+    return grouped
+
+
+def _target_entity_texts(targets: list[EntityNormalizationTarget]) -> list[str]:
+    return [target.entity.entity_text for target in targets]
+
+
+def _chunks(values: list[str], size: int):
+    for index in range(0, len(values), size):
+        yield values[index : index + size]

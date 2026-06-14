@@ -105,6 +105,8 @@ entity "entity_normalizations" as entity_normalizations {
   ontology_id : TEXT
   score : REAL
   match_status : TEXT <<INDEX>>
+  selection_method : TEXT
+  reasoning_summary : TEXT
   created_at : TEXT
 }
 

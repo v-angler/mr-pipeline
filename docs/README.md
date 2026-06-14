@@ -134,6 +134,12 @@ into the pipeline database before Stage 2 extraction.
 
 ## Exposure/Outcome Extraction Notes
 
+Database Extraction currently creates a new extraction run over every stored
+literature section unless a specific literature record is selected. TODO:
+design a matching/incremental extraction mechanism that can identify unchanged
+records, sections, extracted mentions, and normalization results so reruns can
+skip or reuse prior work safely.
+
 `extracted_entities` stores individual entity mentions found during a Stage 2
 run. The same biomedical concept can appear multiple times across articles and
 sections, so this table stores mentions rather than a global concept catalog.
@@ -141,7 +147,10 @@ sections, so this table stores mentions rather than a global concept catalog.
 `entity_normalizations` stores the output of entity linking / normalization
 methods such as Gilda or QuickUMLS. Normalization results are kept separate
 from extracted mentions so multiple methods can be compared against the same
-`extracted_entities` row.
+`extracted_entities` row. `selection_method` records whether the stored result
+was selected directly by a deterministic normalizer, by a high-confidence Gilda
+shortcut, or by AI review; `reasoning_summary` stores a short machine-generated
+explanation when available.
 
 AI-assisted normalization should initially use a binary review status:
 `accepted` when AI confirms one candidate ontology concept, and `unresolved`
@@ -155,6 +164,9 @@ Very high-confidence Gilda candidates can bypass AI review when they meet
 AI-assisted retry is limited by
 `entity_normalization.ai_gilda.max_retry_rounds`; Gilda retry term count is not
 separately limited because terms are only used as additional grounding queries.
+AI-assisted normalization processes entity mentions with a bounded worker pool
+configured by `entity_normalization.ai_gilda.max_workers` (default `16`), while
+database writes remain batched after normalization results are returned.
 Each retry should include accumulated grounding attempts and AI review history,
 including previous query terms, returned candidates, rejected candidates, and
 the reasoning summary that made the previous round unresolved.

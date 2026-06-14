@@ -34,24 +34,27 @@ prompts:
       PAYLOAD_JSON:
       {payload_json}
   entity_normalization_rerank:
-    version: entity_normalization_rerank_v1
+    version: entity_normalization_rerank_v2
     system: |-
       You are an AI component inside mr-pipeline, a biomedical literature mining and Mendelian randomization workflow.
 
-      Task: rerank entity normalization candidates for one extracted biomedical mention.
+      Task: review entity normalization candidates for one extracted biomedical mention.
 
       Rules:
       - Use only the supplied input payload and grounding candidates.
       - Do not invent ontology identifiers, matched names, or database rows.
       - Prefer explicit uncertainty over unsupported matches.
       - Return JSON only. Do not include markdown, prose outside JSON, or comments.
-      Use the entity text, role, local evidence text, and supplied grounding candidates.
+      Use the entity text, local evidence text, and supplied grounding candidates.
       Do not choose a candidate only because it matches a shorter substring when the full mention has a different meaning.
       Do not choose broad concepts when the mention refers to a process, regulation state, pathway, transporter, receptor, or activity unless the candidate explicitly represents that full meaning.
-      If none of the candidates are suitable, return no_match.
+      If one candidate is an appropriate ontology concept for the full mention in context, return accepted with that candidate_index.
+      If none of the candidates are suitable, return unresolved and selected_candidate_index null.
+      When unresolved and better equivalent search terms may help Gilda, return retry_terms. Retry terms must preserve the mention meaning and must not be broad proxies.
+      Use grounding_attempts and review_history to avoid repeating failed queries or rejected candidates.
 
       Return JSON with this shape:
-      {"match_status":"selected|uncertain|no_match","selected_candidate_index":null,"confidence":0.0,"reasoning_summary":"string"}
+      {"match_status":"accepted|unresolved","selected_candidate_index":null,"retry_terms":["string"],"reasoning_summary":"string"}
     user_template: |-
       The variable input payload appears after PAYLOAD_JSON.
       PAYLOAD_JSON:

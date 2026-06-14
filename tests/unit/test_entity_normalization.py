@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
+import threading
 from dataclasses import dataclass
 
+from ai.models import AIResponse
 from exposure_outcome import normalize_extracted_entities
 from exposure_outcome.database import (
     create_normalization_run,
@@ -28,6 +31,8 @@ from exposure_outcome.normalization_methods.gilda import (
     load_gilda_rules,
     strip_allowed_suffix,
 )
+from exposure_outcome.normalization_methods import ai_gilda as ai_gilda_module
+from exposure_outcome.normalization_methods.ai_gilda import normalize as normalize_ai_gilda
 from exposure_outcome.normalizers import run_normalizer
 from lit_mining.models import LiteratureRecord, LiteratureSection
 from storage.literature import initialize_literature_schema, upsert_literature_record
@@ -149,6 +154,211 @@ def test_gilda_rules_are_loaded_from_method_rules_file():
     assert "substrates" in rules.strippable_suffixes
 
 
+def test_ai_gilda_direct_accepts_perfect_gilda_match_without_ai():
+    ai_client = FakeAIClient([])
+
+    normalizations = normalize_ai_gilda(
+        [_normalization_target("Obesity")],
+        config={
+            "direct_accept_score": 1.0,
+            "gilda": {"min_score": 0.5},
+            "_runtime_config": _ai_config(),
+        },
+        ai_client=ai_client,
+        ground_fn=lambda text, context=None: [
+            _match("DOID", "DOID:9970", "obesity", 1.0)
+        ],
+    )
+
+    normalization = normalizations[0]
+    assert normalization.normalizer_name == "ai_gilda"
+    assert normalization.normalized_name == "obesity"
+    assert normalization.ontology_source == "DOID"
+    assert normalization.ontology_id == "DOID:9970"
+    assert normalization.match_status == "accepted"
+    assert normalization.selection_method == "gilda_direct"
+    assert "direct_accept_score" in normalization.reasoning_summary
+    assert ai_client.requests == []
+
+
+def test_ai_gilda_normalizes_targets_with_bounded_parallel_workers():
+    barrier = threading.Barrier(2)
+    ground_queries = []
+    lock = threading.Lock()
+
+    def ground_fn(text, context=None):
+        with lock:
+            ground_queries.append(text)
+        barrier.wait(timeout=2)
+        return [_match("DOID", f"DOID:{text}", text.lower(), 1.0)]
+
+    normalizations = normalize_ai_gilda(
+        [
+            _normalization_target("Obesity"),
+            _normalization_target("Diabetes"),
+        ],
+        config={
+            "direct_accept_score": 1.0,
+            "max_workers": 2,
+            "gilda": {"min_score": 0.5},
+            "_runtime_config": _ai_config(),
+        },
+        ai_client=FakeAIClient([]),
+        ground_fn=ground_fn,
+    )
+
+    assert [item.entity.entity_text for item in normalizations] == [
+        "Obesity",
+        "Diabetes",
+    ]
+    assert [item.selection_method for item in normalizations] == [
+        "gilda_direct",
+        "gilda_direct",
+    ]
+    assert sorted(ground_queries) == ["Diabetes", "Obesity"]
+
+
+def test_ai_gilda_accepts_candidate_selected_by_ai():
+    ai_client = FakeAIClient(
+        [
+            {
+                "match_status": "accepted",
+                "selected_candidate_index": 1,
+                "retry_terms": [],
+                "reasoning_summary": "Candidate covers the full mention.",
+            }
+        ]
+    )
+
+    normalizations = normalize_ai_gilda(
+        [
+            _normalization_target(
+                "Gut microbiota",
+                context="Gut microbiota affects urate.",
+            )
+        ],
+        config={
+            "direct_accept_score": 1.0,
+            "gilda": {"min_score": 0.5},
+            "_runtime_config": _ai_config(),
+        },
+        ai_client=ai_client,
+        ground_fn=lambda text, context=None: [
+            _match("MESH", "D000069196", "Gastrointestinal Microbiome", 0.55)
+        ],
+    )
+
+    normalization = normalizations[0]
+    assert normalization.normalized_name == "Gastrointestinal Microbiome"
+    assert normalization.match_status == "accepted"
+    assert normalization.selection_method == "ai_review"
+    assert normalization.reasoning_summary == "Candidate covers the full mention."
+    assert ai_client.requests[0].task_type == "entity_normalization_rerank"
+    assert ai_client.requests[0].metadata["candidate_count"] == 1
+
+
+def test_ai_gilda_reuses_default_ai_client_for_one_run(monkeypatch):
+    ai_client = FakeAIClient(
+        [
+            {
+                "match_status": "accepted",
+                "selected_candidate_index": 1,
+                "retry_terms": [],
+                "reasoning_summary": "Accepted first target.",
+            },
+            {
+                "match_status": "accepted",
+                "selected_candidate_index": 1,
+                "retry_terms": [],
+                "reasoning_summary": "Accepted second target.",
+            },
+        ]
+    )
+    created_clients = []
+
+    def fake_create_ai_client(config):
+        created_clients.append(config)
+        return ai_client
+
+    monkeypatch.setattr(
+        ai_gilda_module,
+        "create_ai_client",
+        fake_create_ai_client,
+    )
+
+    normalizations = normalize_ai_gilda(
+        [
+            _normalization_target("Gut microbiota"),
+            _normalization_target("Serum urate"),
+        ],
+        config={
+            "direct_accept_score": 1.0,
+            "max_workers": 1,
+            "gilda": {"min_score": 0.5},
+            "_runtime_config": _ai_config(),
+        },
+        ground_fn=lambda text, context=None: [
+            _match("MESH", f"MESH:{text}", text.lower(), 0.55)
+        ],
+    )
+
+    assert len(created_clients) == 1
+    assert len(ai_client.requests) == 2
+    assert [item.match_status for item in normalizations] == [
+        "accepted",
+        "accepted",
+    ]
+
+
+def test_ai_gilda_retries_with_review_history_before_accepting():
+    ai_client = FakeAIClient(
+        [
+            {
+                "match_status": "unresolved",
+                "selected_candidate_index": None,
+                "retry_terms": ["gut microbiota"],
+                "reasoning_summary": "No candidates for the original mention.",
+            },
+            {
+                "match_status": "accepted",
+                "selected_candidate_index": 1,
+                "retry_terms": [],
+                "reasoning_summary": "Retry term found the correct concept.",
+            },
+        ]
+    )
+    ground_queries = []
+
+    def ground_fn(text, context=None):
+        ground_queries.append(text)
+        if text == "gut microbiota":
+            return [
+                _match("MESH", "D000069196", "Gastrointestinal Microbiome", 0.55)
+            ]
+        return []
+
+    normalizations = normalize_ai_gilda(
+        [_normalization_target("gut microbes", context="gut microbes affect urate")],
+        config={
+            "direct_accept_score": 1.0,
+            "max_retry_rounds": 2,
+            "gilda": {"min_score": 0.5, "enable_variants": False},
+            "_runtime_config": _ai_config(),
+        },
+        ai_client=ai_client,
+        ground_fn=ground_fn,
+    )
+
+    normalization = normalizations[0]
+    assert normalization.normalized_name == "Gastrointestinal Microbiome"
+    assert normalization.match_status == "accepted"
+    assert ground_queries == ["gut microbes", "gut microbiota"]
+    retry_payload = _payload_from_request(ai_client.requests[1])
+    assert retry_payload["review_history"][0]["match_status"] == "unresolved"
+    assert retry_payload["grounding_attempts"][0]["query_text"] == "gut microbes"
+    assert retry_payload["grounding_attempts"][1]["query_text"] == "gut microbiota"
+
+
 def test_normalization_workflow_loads_context_and_persists_results():
     connection = _connection_with_extraction_result()
 
@@ -176,7 +386,9 @@ def test_normalization_workflow_loads_context_and_persists_results():
                entity_normalizations.normalized_name,
                entity_normalizations.ontology_source,
                entity_normalizations.ontology_id,
-               entity_normalizations.match_status
+               entity_normalizations.match_status,
+               entity_normalizations.selection_method,
+               entity_normalizations.reasoning_summary
         FROM entity_normalizations
         JOIN normalization_runs
             ON normalization_runs.id = entity_normalizations.normalization_run_id
@@ -184,8 +396,26 @@ def test_normalization_workflow_loads_context_and_persists_results():
         """
     ).fetchall()
     assert rows == [
-        ("fake", "Obesity", "obesity", "TEST", "TEST:Obesity", "accepted"),
-        ("fake", "blood pressure", "blood pressure", "TEST", "TEST:blood pressure", "accepted"),
+        (
+            "fake",
+            "Obesity",
+            "obesity",
+            "TEST",
+            "TEST:Obesity",
+            "accepted",
+            "fake",
+            "fake normalization",
+        ),
+        (
+            "fake",
+            "blood pressure",
+            "blood pressure",
+            "TEST",
+            "TEST:blood pressure",
+            "accepted",
+            "fake",
+            "fake normalization",
+        ),
     ]
 
 
@@ -248,11 +478,19 @@ def test_create_normalization_run_allows_independent_run_metadata():
 def test_load_entities_for_normalization_uses_relation_evidence_context():
     connection = _connection_with_extraction_result()
     run_id = connection.execute("SELECT id FROM extraction_runs").fetchone()[0]
+    connection.execute(
+        """
+        UPDATE literature_sections
+        SET section_text = ?
+        """,
+        ("Obesity increases blood pressure. " * 1000,),
+    )
 
     targets = load_entities_for_normalization(connection, run_id)
 
     assert len(targets) == 2
     assert targets[0].context_text == "Obesity increases blood pressure."
+    assert targets[0].entity.text_unit.text == "Obesity increases blood pressure."
     assert targets[0].entity.id is not None
     assert targets[0].entity.text_unit.section_id is not None
 
@@ -348,6 +586,44 @@ def _normalization_target(entity_text: str, context: str | None = None) -> Entit
     return EntityNormalizationTarget(entity=entity, context_text=context)
 
 
+class FakeAIClient:
+    def __init__(self, parsed_jsons):
+        self.parsed_jsons = list(parsed_jsons)
+        self.requests = []
+
+    def generate(self, request):
+        self.requests.append(request)
+        parsed_json = self.parsed_jsons.pop(0) if self.parsed_jsons else {}
+        return AIResponse(
+            task_type=request.task_type,
+            content="",
+            parsed_json=parsed_json,
+            provider="fake",
+            model="fake",
+        )
+
+
+def _ai_config():
+    return {
+        "ai": {
+            "tasks": {
+                "entity_normalization_rerank": {
+                    "prompt": {
+                        "version": "entity_normalization_rerank_v2",
+                        "system": "Task instructions.",
+                        "user_template": "PAYLOAD_JSON:\n{payload_json}",
+                    }
+                }
+            }
+        }
+    }
+
+
+def _payload_from_request(request):
+    payload_json = request.messages[1].content.split("PAYLOAD_JSON:\n", 1)[1]
+    return json.loads(payload_json)
+
+
 def _fake_normalizer(targets: list[EntityNormalizationTarget], config=None) -> list[EntityNormalization]:
     return [
         EntityNormalization(
@@ -360,6 +636,8 @@ def _fake_normalizer(targets: list[EntityNormalizationTarget], config=None) -> l
             ontology_id=f"TEST:{target.entity.entity_text}",
             score=1.0,
             match_status="accepted",
+            selection_method="fake",
+            reasoning_summary="fake normalization",
         )
         for target in targets
     ]

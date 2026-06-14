@@ -7,6 +7,7 @@ start
 
 :Load normalization run config;
 :Load extracted entity mentions\nwith local evidence context;
+:Process mentions with bounded\nai_gilda max_workers pool;
 
 repeat
   :Select next extracted entity mention;

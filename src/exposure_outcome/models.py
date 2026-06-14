@@ -68,6 +68,8 @@ class EntityNormalization:
     ontology_id: str | None
     score: float | None
     match_status: str
+    selection_method: str | None = None
+    reasoning_summary: str | None = None
     id: int | None = None
 
 

@@ -28,6 +28,10 @@ def select_normalizer(method_type: str) -> Normalizer:
         from .normalization_methods.gilda import normalize
 
         return normalize
+    if method_type == "ai_gilda":
+        from .normalization_methods.ai_gilda import normalize
+
+        return normalize
 
     raise ValueError(f"Unsupported entity normalization method: {method_type}")
 
