@@ -112,10 +112,82 @@ def test_webui_extraction_page_offers_ai_method(tmp_path):
     asyncio.run(request_page())
 
 
+def test_webui_normalization_page_offers_ai_gilda_method(tmp_path):
+    _write_config(tmp_path)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get("/normalization")
+            assert response.status_code == 200
+            assert '<option value="ai_gilda">ai_gilda</option>' in response.text
+            assert 'name="normalization_max_workers"' in response.text
+            assert 'value="16"' in response.text
+            assert 'data-ai-gilda-option' in response.text
+            assert 'data-running-message="Running normalization..."' in response.text
+            assert 'data-submit-feedback' in response.text
+            assert 'submitButton.textContent = "Running..."' in response.text
+
+    asyncio.run(request_page())
+
+
+def test_webui_database_extraction_offers_ai_gilda_normalizer(tmp_path):
+    _write_config(tmp_path)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get("/extraction")
+            assert response.status_code == 200
+            assert 'name="normalization_method_type"' in response.text
+            assert '<option value="ai_gilda">ai_gilda</option>' in response.text
+            assert 'name="normalization_max_workers"' in response.text
+            assert 'value="16"' in response.text
+            assert 'data-ai-gilda-option' in response.text
+
+    asyncio.run(request_page())
+
+
+def test_webui_database_extraction_passes_ai_gilda_worker_count(tmp_path, monkeypatch):
+    _write_literature_database(tmp_path)
+    captured = {}
+
+    def fake_extract_exposure_outcome_relations(connection, **kwargs):
+        captured["normalization_method_type"] = kwargs["normalization_method_type"]
+        captured["normalization_config"] = kwargs["normalization_config"]
+        return ExtractionResult(run_id=7)
+
+    monkeypatch.setattr(
+        webui_services,
+        "extract_exposure_outcome_relations",
+        fake_extract_exposure_outcome_relations,
+    )
+
+    webui_services.run_database_extraction(
+        tmp_path,
+        method_type="rule_based",
+        min_confidence=0.5,
+        use_default_terms=True,
+        normalize_entities=True,
+        normalization_method_type="ai_gilda",
+        normalization_max_workers=12,
+    )
+
+    assert captured["normalization_method_type"] == "ai_gilda"
+    assert captured["normalization_config"]["max_workers"] == 12
+
+
 def test_webui_extraction_ai_options_have_hidden_style():
     styles = Path("src/webui/static/styles.css").read_text(encoding="utf-8")
 
     assert "[data-rule-based-option].is-hidden" in styles
+    assert "[data-ai-gilda-option].is-hidden" in styles
     assert "display: none !important;" in styles
 
 

@@ -38,10 +38,21 @@
     </label>
     <label>
       Normalizer
-      <select name="normalization_method_type">
+      <select name="normalization_method_type" data-normalization-method>
         <option value="noop">noop</option>
         <option value="gilda">gilda</option>
+        <option value="ai_gilda">ai_gilda</option>
       </select>
+    </label>
+    <label data-ai-gilda-option>
+      AI Gilda workers
+      <input
+        type="number"
+        name="normalization_max_workers"
+        min="1"
+        max="64"
+        value="{{ normalization_max_workers }}"
+      >
     </label>
     <div class="notice running form-feedback" data-submit-feedback hidden>Running database extraction...</div>
     <button type="submit">
@@ -71,6 +82,28 @@
 
     methodSelect.addEventListener("change", syncMethodOptions);
     syncMethodOptions();
+  });
+
+  document.querySelectorAll(".tool-form").forEach((form) => {
+    const normalizationSelect = form.querySelector("[data-normalization-method]");
+    const aiGildaOptions = form.querySelectorAll("[data-ai-gilda-option]");
+    if (!normalizationSelect || aiGildaOptions.length === 0) {
+      return;
+    }
+
+    const syncNormalizationOptions = () => {
+      const aiGildaSelected = normalizationSelect.value === "ai_gilda";
+      aiGildaOptions.forEach((option) => {
+        option.hidden = !aiGildaSelected;
+        option.classList.toggle("is-hidden", !aiGildaSelected);
+        option.querySelectorAll("input, textarea, select").forEach((field) => {
+          field.disabled = !aiGildaSelected;
+        });
+      });
+    };
+
+    normalizationSelect.addEventListener("change", syncNormalizationOptions);
+    syncNormalizationOptions();
   });
 
   document.querySelectorAll(".tool-form").forEach((form) => {

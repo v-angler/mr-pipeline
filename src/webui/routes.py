@@ -221,6 +221,7 @@ async def extraction_database_submit(
     outcome_terms: str = Form(""),
     normalize_entities: bool = Form(False),
     normalization_method_type: str = Form("noop"),
+    normalization_max_workers: int = Form(16),
 ) -> RedirectResponse:
     """Run persisted extraction against stored sections."""
     try:
@@ -233,6 +234,7 @@ async def extraction_database_submit(
             outcome_terms=outcome_terms,
             normalize_entities=normalize_entities,
             normalization_method_type=normalization_method_type,
+            normalization_max_workers=normalization_max_workers,
             literature_id=literature_id,
         )
         message = (
@@ -269,6 +271,7 @@ async def normalization_run_submit(
     request: Request,
     extraction_run_id: int = Form(...),
     method_type: str = Form("noop"),
+    normalization_max_workers: int = Form(16),
 ) -> RedirectResponse:
     """Run entity normalization for an extraction run."""
     try:
@@ -276,6 +279,7 @@ async def normalization_run_submit(
             _project_root(request),
             extraction_run_id=extraction_run_id,
             method_type=method_type,
+            max_workers=normalization_max_workers,
         )
         message = (
             f"Normalization completed for extraction run {result['extraction_run_id']} "
@@ -463,6 +467,7 @@ def _render_extraction(
     request: Request, extra: dict[str, Any] | None = None
 ) -> HTMLResponse:
     root = _project_root(request)
+    runtime_config = services.load_runtime_config(root)
     context = {
         "recent_extraction_runs": services.list_extraction_runs(root, limit=10),
         "plain_text": "",
@@ -471,6 +476,7 @@ def _render_extraction(
         "use_default_terms": True,
         "exposure_terms": "",
         "outcome_terms": "",
+        "normalization_max_workers": _ai_gilda_max_workers(runtime_config),
     }
     if extra:
         context.update(extra)
@@ -499,9 +505,13 @@ def _render_normalization(
     normalization_run_id: int | None,
     extra: dict[str, Any] | None = None,
 ) -> HTMLResponse:
+    root = _project_root(request)
     context = services.normalization_page_data(
-        _project_root(request),
+        root,
         normalization_run_id=normalization_run_id,
+    )
+    context["normalization_max_workers"] = _ai_gilda_max_workers(
+        services.load_runtime_config(root)
     )
     if extra:
         context.update(extra)
@@ -607,3 +617,14 @@ def _redirect(path: str, **params: Any) -> RedirectResponse:
 def _optional_int_form(value: str) -> int | None:
     cleaned = value.strip()
     return int(cleaned) if cleaned else None
+
+
+def _ai_gilda_max_workers(config: dict[str, Any]) -> int:
+    try:
+        return int(
+            config.get("entity_normalization", {})
+            .get("ai_gilda", {})
+            .get("max_workers", 16)
+        )
+    except (TypeError, ValueError):
+        return 16

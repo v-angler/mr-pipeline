@@ -74,6 +74,7 @@ entity_normalization:
   ai_gilda:
     direct_accept_score: 1.0
     max_retry_rounds: 2
+    max_workers: 16
   gilda:
     min_score: 0.5
     accept_score: 0.8

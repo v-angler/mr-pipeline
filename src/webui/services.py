@@ -343,11 +343,16 @@ def run_database_extraction(
     outcome_terms: str = "",
     normalize_entities: bool = False,
     normalization_method_type: str = "noop",
+    normalization_max_workers: int | None = None,
     literature_id: int | None = None,
 ) -> dict[str, Any]:
     """Run persisted extraction against stored literature sections."""
     config = load_runtime_config(project_root)
-    normalization_config = _normalization_config(config, normalization_method_type)
+    normalization_config = _normalization_config(
+        config,
+        normalization_method_type,
+        max_workers=normalization_max_workers,
+    )
     with _write_connection(project_root) as connection:
         initialize_literature_schema(connection)
         initialize_extraction_schema(connection)
@@ -383,6 +388,7 @@ def run_entity_normalization(
     *,
     extraction_run_id: int,
     method_type: str,
+    max_workers: int | None = None,
 ) -> dict[str, Any]:
     """Run persisted entity normalization for an extraction run."""
     config = load_runtime_config(project_root)
@@ -392,7 +398,11 @@ def run_entity_normalization(
             connection,
             run_id=extraction_run_id,
             method_type=method_type,
-            normalization_config=_normalization_config(config, method_type),
+            normalization_config=_normalization_config(
+                config,
+                method_type,
+                max_workers=max_workers,
+            ),
             persist=True,
         )
     return {
@@ -1192,9 +1202,21 @@ def _split_terms(value: str) -> list[str]:
     return terms
 
 
-def _normalization_config(config: dict[str, Any], method_type: str) -> dict[str, Any]:
+def _normalization_config(
+    config: dict[str, Any],
+    method_type: str,
+    *,
+    max_workers: int | None = None,
+) -> dict[str, Any]:
     if method_type == "gilda":
         return dict(config.get("entity_normalization", {}).get("gilda", {}))
+    if method_type == "ai_gilda":
+        entity_config = config.get("entity_normalization", {})
+        method_config = dict(entity_config.get("ai_gilda", {}))
+        method_config["gilda"] = dict(entity_config.get("gilda", {}))
+        if max_workers is not None:
+            method_config["max_workers"] = max(1, int(max_workers))
+        return method_config
     return {}
 
 

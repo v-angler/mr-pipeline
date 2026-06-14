@@ -343,7 +343,8 @@ button:disabled {
   flex: 1 1 180px;
 }
 
-[data-rule-based-option].is-hidden {
+[data-rule-based-option].is-hidden,
+[data-ai-gilda-option].is-hidden {
   display: none !important;
 }
 

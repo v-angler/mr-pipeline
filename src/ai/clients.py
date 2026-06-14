@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from threading import Lock
 from typing import Any, Protocol
 
 from ai.config import AIConfig, AITaskConfig, load_ai_config
@@ -87,6 +88,7 @@ class OpenAICompatibleAIClient:
     ) -> None:
         self._config = ai_config
         self._sdk_client = sdk_client
+        self._sdk_client_lock = Lock()
         self.provider = ai_config.provider
         self.model = ai_config.model
 
@@ -122,28 +124,32 @@ class OpenAICompatibleAIClient:
         if self._sdk_client is not None:
             return self._sdk_client
 
-        try:
-            from openai import OpenAI
-        except ImportError:
-            return AIResponse(
-                task_type="",
-                content="",
-                provider=self.provider,
-                model=self.model,
-                status="missing_dependency",
-                error_message=(
-                    f"AI provider '{self.provider}' requires the 'openai' "
-                    "package. Update the conda environment before enabling "
-                    "AI calls."
-                ),
-            )
+        with self._sdk_client_lock:
+            if self._sdk_client is not None:
+                return self._sdk_client
 
-        self._sdk_client = OpenAI(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            timeout=self._config.timeout_seconds,
-            max_retries=self._config.max_retries,
-        )
+            try:
+                from openai import OpenAI
+            except ImportError:
+                return AIResponse(
+                    task_type="",
+                    content="",
+                    provider=self.provider,
+                    model=self.model,
+                    status="missing_dependency",
+                    error_message=(
+                        f"AI provider '{self.provider}' requires the 'openai' "
+                        "package. Update the conda environment before enabling "
+                        "AI calls."
+                    ),
+                )
+
+            self._sdk_client = OpenAI(
+                api_key=self._config.api_key,
+                base_url=self._config.base_url,
+                timeout=self._config.timeout_seconds,
+                max_retries=self._config.max_retries,
+            )
         return self._sdk_client
 
     def _completion_kwargs(self, request: AIRequest) -> dict[str, Any]:
