@@ -7,6 +7,9 @@
     <h1>Relations</h1>
     <p>Relation review, normalization status, and MR readiness</p>
   </div>
+  <div class="heading-actions">
+    <a class="button-link" href="/mr-batch{% if extraction_run_id %}?extraction_run_id={{ extraction_run_id }}&limit={{ limit }}{% endif %}">MR Batch</a>
+  </div>
 </section>
 
 <form class="filter-bar" method="get" action="/relations">

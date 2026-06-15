@@ -67,6 +67,11 @@ AI trait review cannot promote a local `weak_candidate` to a selected MR
 dataset. If all AI-accepted candidates are below the local candidate threshold,
 the workflow records `no_match` and stops or retries query refinement.
 
+TODO: MR batch readiness currently requires normalized exposure and outcome
+names. Add a fallback mode for relations without entity normalization so they
+can still run MR trait matching from extracted entity text plus evidence
+context.
+
 ## Trait Candidate Scores
 
 The `Score` shown for top GWAS trait candidates is a local ranking score, not an

@@ -439,6 +439,85 @@ async def relations(
     )
 
 
+@router.get("/mr-batch", response_class=HTMLResponse)
+async def mr_batch_form(
+    request: Request,
+    extraction_run_id: int | None = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+    max_workers: int = Query(services.DEFAULT_MR_BATCH_WORKERS, ge=1, le=32),
+    message: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
+    """Render MR batch controls."""
+    return _render_mr_batch(
+        request,
+        extraction_run_id=extraction_run_id,
+        limit=limit,
+        max_workers=max_workers,
+        extra={"message": message, "error": error},
+    )
+
+
+@router.post("/mr-batch/run", response_class=HTMLResponse)
+async def mr_batch_submit(
+    request: Request,
+    extraction_run_id: str = Form(""),
+    limit: int = Form(100),
+    dataset_pair_strategy: str = Form("ai_best_match"),
+    population: str = Form(""),
+    max_generated_queries: str = Form(""),
+    max_refinement_rounds: str = Form(""),
+    max_candidates: str = Form(""),
+    max_results_per_query: str = Form(""),
+    max_workers: int = Form(services.DEFAULT_MR_BATCH_WORKERS),
+    use_cache: bool = Form(False),
+    run_methods: bool = Form(False),
+) -> HTMLResponse:
+    """Run MR analysis for MR-ready relations in the current scope."""
+    parsed_extraction_run_id = _optional_int_form(extraction_run_id)
+    try:
+        batch_result = services.run_mr_batch_from_relations(
+            _project_root(request),
+            extraction_run_id=parsed_extraction_run_id,
+            limit=limit,
+            dataset_pair_strategy=dataset_pair_strategy,
+            population=population,
+            max_generated_queries=_optional_int_form(max_generated_queries),
+            max_refinement_rounds=_optional_int_form(max_refinement_rounds),
+            max_candidates=_optional_int_form(max_candidates),
+            max_results_per_query=_optional_int_form(max_results_per_query),
+            use_cache=use_cache,
+            run_methods=run_methods,
+            max_workers=max_workers,
+        )
+        message = (
+            "MR batch completed: "
+            f"{batch_result['success_count']} succeeded, "
+            f"{batch_result['failed_count']} failed, "
+            f"{batch_result['skipped_count']} skipped."
+        )
+        return _render_mr_batch(
+            request,
+            extraction_run_id=parsed_extraction_run_id,
+            limit=limit,
+            max_workers=max_workers,
+            extra={
+                "message": message,
+                "batch_result": batch_result,
+            },
+        )
+    except Exception as error:
+        return _render_mr_batch(
+            request,
+            extraction_run_id=parsed_extraction_run_id,
+            limit=limit,
+            max_workers=max_workers,
+            extra={
+                "error": str(error),
+            },
+        )
+
+
 @router.get("/database", response_class=HTMLResponse)
 async def database(request: Request) -> HTMLResponse:
     """Render embedded Datasette with an external fallback link."""
@@ -556,6 +635,32 @@ def _render_mr_analysis(
     return _render(request, "mr_analysis.html", context)
 
 
+def _render_mr_batch(
+    request: Request,
+    *,
+    extraction_run_id: int | None,
+    limit: int,
+    max_workers: int,
+    extra: dict[str, Any] | None = None,
+) -> HTMLResponse:
+    root = _project_root(request)
+    context = {
+        "extraction_run_id": extraction_run_id,
+        "limit": limit,
+        "max_workers": max_workers,
+        "extraction_runs": services.list_extraction_runs(root, limit=100),
+        "dataset_pair_strategy_options": services.MR_DATASET_PAIR_STRATEGY_OPTIONS,
+        "relations": services.list_relations(
+            root,
+            extraction_run_id=extraction_run_id,
+            limit=limit,
+        ),
+    }
+    if extra:
+        context.update(extra)
+    return _render(request, "mr_batch.html", context)
+
+
 def _render(
     request: Request, template_name: str, context: dict[str, Any]
 ) -> HTMLResponse:
@@ -577,6 +682,7 @@ def _render(
                     ("/extraction/plain-text", "Plain Text Preview"),
                     ("/normalization", "Normalization"),
                     ("/mr-analysis", "MR Analysis"),
+                    ("/mr-batch", "MR Batch"),
                 ],
             },
             {

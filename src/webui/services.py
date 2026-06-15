@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,8 @@ from storage.database import connect_database
 from storage.literature import initialize_literature_schema
 
 DEFAULT_DATASETTE_URL = "http://127.0.0.1:8001"
+DEFAULT_MR_BATCH_WORKERS = 4
+MAX_MR_BATCH_WORKERS = 32
 MR_DATASET_PAIR_STRATEGIES = {
     "ai_best_match",
     "top_ranked_pair",
@@ -539,6 +542,109 @@ def run_mr_analysis_from_form(
     return {
         **_mr_workflow_summary(result, client.last_allowance_headers),
         "relation": relation_context,
+    }
+
+
+def run_mr_batch_from_relations(
+    project_root: Path,
+    *,
+    extraction_run_id: int | None = None,
+    limit: int = 100,
+    dataset_pair_strategy: str = "ai_best_match",
+    population: str = "",
+    max_generated_queries: int | None = None,
+    max_refinement_rounds: int | None = None,
+    max_candidates: int | None = None,
+    max_results_per_query: int | None = None,
+    use_cache: bool = True,
+    run_methods: bool = False,
+    max_workers: int = DEFAULT_MR_BATCH_WORKERS,
+) -> dict[str, Any]:
+    """Run persisted MR analysis for MR-ready relations."""
+    relations = list_relations(
+        project_root,
+        extraction_run_id=extraction_run_id,
+        limit=max(1, int(limit)),
+    )
+    ready_relations = [
+        relation for relation in relations if relation.get("mr_readiness") == "ready"
+    ]
+    worker_count = _bounded_worker_count(max_workers)
+
+    def run_one(relation: dict[str, Any]) -> dict[str, Any]:
+        relation_id = int(relation["id"])
+        item = {
+            "relation_id": relation_id,
+            "exposure_text": relation.get("exposure_text", ""),
+            "outcome_text": relation.get("outcome_text", ""),
+            "status": "pending",
+            "workflow_status": None,
+            "mr_run_id": None,
+            "failure_reason": None,
+            "failure_message": None,
+        }
+        try:
+            result = run_mr_analysis_from_form(
+                project_root,
+                relation_id=relation_id,
+                exposure_text="",
+                outcome_text="",
+                dataset_pair_strategy=dataset_pair_strategy,
+                population=population,
+                max_generated_queries=max_generated_queries,
+                max_refinement_rounds=max_refinement_rounds,
+                max_candidates=max_candidates,
+                max_results_per_query=max_results_per_query,
+                use_cache=use_cache,
+                persist_mr_run=True,
+                run_methods=run_methods,
+            )
+            item.update(
+                {
+                    "status": "success",
+                    "workflow_status": result.get("status"),
+                    "mr_run_id": result.get("mr_run_id"),
+                    "failure_reason": result.get("failure_reason"),
+                    "failure_message": result.get("failure_message"),
+                }
+            )
+        except Exception as error:
+            item.update(
+                {
+                    "status": "failed",
+                    "failure_reason": type(error).__name__,
+                    "failure_message": str(error),
+                }
+            )
+        return item
+
+    items: list[dict[str, Any] | None] = [None] * len(ready_relations)
+    if ready_relations:
+        with ThreadPoolExecutor(max_workers=worker_count) as executor:
+            future_to_index = {
+                executor.submit(run_one, relation): index
+                for index, relation in enumerate(ready_relations)
+            }
+            for future in as_completed(future_to_index):
+                items[future_to_index[future]] = future.result()
+
+    completed_items = [item for item in items if item is not None]
+    success_count = sum(1 for item in completed_items if item["status"] == "success")
+    failed_count = sum(1 for item in completed_items if item["status"] == "failed")
+
+    return {
+        "scope_relation_count": len(relations),
+        "ready_count": len(ready_relations),
+        "skipped_count": len(relations) - len(ready_relations),
+        "success_count": success_count,
+        "failed_count": failed_count,
+        "items": completed_items,
+        "extraction_run_id": extraction_run_id,
+        "limit": limit,
+        "dataset_pair_strategy": dataset_pair_strategy,
+        "population": population,
+        "run_methods": run_methods,
+        "max_workers": worker_count,
     }
 
 
@@ -1218,6 +1324,14 @@ def _normalization_config(
             method_config["max_workers"] = max(1, int(max_workers))
         return method_config
     return {}
+
+
+def _bounded_worker_count(value: int | None) -> int:
+    try:
+        parsed = int(value if value is not None else DEFAULT_MR_BATCH_WORKERS)
+    except (TypeError, ValueError):
+        parsed = DEFAULT_MR_BATCH_WORKERS
+    return max(1, min(parsed, MAX_MR_BATCH_WORKERS))
 
 
 def _extraction_result_summary(result) -> dict[str, Any]:

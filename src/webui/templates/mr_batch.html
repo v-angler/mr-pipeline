@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+{% block title %}MR Batch · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>MR Batch</h1>
+    <p>Parallel MR analysis for MR-ready relations</p>
+  </div>
+  <div class="heading-actions">
+    <a class="button-link" href="/relations">View relations</a>
+  </div>
+</section>
+
+<section>
+  <form id="mr-batch-form" class="tool-form" method="post" action="/mr-batch/run">
+    <div class="section-title">
+      <h2>Batch Scope</h2>
+      <span class="status-pill muted compact">{{ max_workers }} workers</span>
+    </div>
+    <div class="form-row">
+      <label>
+        Extraction run
+        <select name="extraction_run_id">
+          <option value="">All extraction runs</option>
+          {% for run in extraction_runs %}
+            <option value="{{ run.id }}" {% if extraction_run_id == run.id %}selected{% endif %}>#{{ run.id }} · {{ run.method_type }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>
+        Relation limit
+        <input type="number" name="limit" value="{{ limit }}" min="1" max="500">
+      </label>
+      <label>
+        Workers
+        <input type="number" name="max_workers" value="{{ max_workers }}" min="1" max="32">
+      </label>
+      <label>
+        Dataset pair strategy
+        <select name="dataset_pair_strategy">
+          {% for value, label in dataset_pair_strategy_options %}
+            <option value="{{ value }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>
+        Population preference
+        <input type="text" name="population" value="ALL">
+      </label>
+    </div>
+    <div class="form-row">
+      <label>
+        Candidate limit
+        <input type="number" name="max_candidates" min="0" max="100" value="">
+      </label>
+      <label>
+        Max results per query
+        <input type="number" name="max_results_per_query" min="1" max="100" value="">
+      </label>
+    </div>
+    <details class="advanced-options">
+      <summary>Advanced options</summary>
+      <div class="advanced-options-body">
+        <div class="form-row">
+          <label>
+            Max generated queries
+            <input type="number" name="max_generated_queries" min="0" max="20" value="">
+          </label>
+          <label>
+            Query refinement rounds
+            <input type="number" name="max_refinement_rounds" min="0" max="10" value="">
+          </label>
+        </div>
+        <label class="check-row">
+          <input type="checkbox" name="use_cache" checked>
+          Use OpenGWAS cache when available
+        </label>
+        <label class="check-row">
+          <input type="checkbox" name="run_methods">
+          Run MR methods after trait matching
+        </label>
+      </div>
+    </details>
+    <div id="mr-batch-running" class="notice running" role="status" aria-live="polite" hidden>
+      Running MR batch...
+    </div>
+    <button id="mr-batch-submit" type="submit" data-running-text="Running...">Run MR for ready relations</button>
+  </form>
+</section>
+
+{% if batch_result %}
+  <section>
+    <div class="section-title">
+      <h2>Batch Result</h2>
+      <span class="status-pill compact">{{ batch_result.success_count }} succeeded · {{ batch_result.failed_count }} failed</span>
+    </div>
+    <p class="meta">
+      Scope: {{ batch_result.scope_relation_count }} relations ·
+      ready {{ batch_result.ready_count }} ·
+      skipped {{ batch_result.skipped_count }} ·
+      workers {{ batch_result.max_workers }}
+    </p>
+    {% if batch_result["items"] %}
+      <table class="compact-table">
+        <thead>
+          <tr>
+            <th>Relation</th>
+            <th>Exposure</th>
+            <th>Outcome</th>
+            <th>Status</th>
+            <th>Workflow</th>
+            <th>MR run</th>
+            <th>Failure</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in batch_result["items"] %}
+            <tr>
+              <td>{{ item.relation_id }}</td>
+              <td>{{ item.exposure_text }}</td>
+              <td>{{ item.outcome_text }}</td>
+              <td>
+                {% if item.status == "success" %}
+                  <span class="status-pill ok compact">success</span>
+                {% else %}
+                  <span class="status-pill compact">failed</span>
+                {% endif %}
+              </td>
+              <td>{{ item.workflow_status or "" }}</td>
+              <td>
+                {% if item.mr_run_id %}
+                  <a href="/mr-runs/{{ item.mr_run_id }}">#{{ item.mr_run_id }}</a>
+                {% endif %}
+              </td>
+              <td>
+                {% if item.failure_reason %}
+                  {{ item.failure_reason }}{% if item.failure_message %}: {{ item.failure_message }}{% endif %}
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No MR-ready relations in the current scope.</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+<section>
+  <div class="section-title">
+    <h2>Current Scope</h2>
+    <a href="/relations{% if extraction_run_id %}?extraction_run_id={{ extraction_run_id }}&limit={{ limit }}{% endif %}">Open in Relations</a>
+  </div>
+  {% if relations %}
+    <table class="compact-table">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Exposure</th>
+          <th>Outcome</th>
+          <th>MR readiness</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for relation in relations %}
+          <tr>
+            <td>{{ relation.id }}</td>
+            <td>{{ relation.exposure_text }}</td>
+            <td>{{ relation.outcome_text }}</td>
+            <td>
+              {% if relation.mr_readiness == "ready" %}
+                <span class="status-pill ok compact">ready</span>
+              {% else %}
+                <span class="status-pill muted compact">not ready</span>
+                {% for reason in relation.mr_readiness_reasons %}
+                  <p class="meta">{{ reason }}</p>
+                {% endfor %}
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">No relations in the current scope.</p>
+  {% endif %}
+</section>
+
+<script>
+  (function () {
+    var form = document.getElementById("mr-batch-form");
+    if (!form) {
+      return;
+    }
+    form.addEventListener("submit", function () {
+      var runningNotice = document.getElementById("mr-batch-running");
+      var submitButton = document.getElementById("mr-batch-submit");
+      if (runningNotice) {
+        runningNotice.hidden = false;
+      }
+      if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = submitButton.dataset.runningText || "Running...";
+      }
+      form.setAttribute("aria-busy", "true");
+    });
+  })();
+</script>
+{% endblock %}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 from pathlib import Path
 
 import httpx
@@ -78,6 +79,7 @@ def test_webui_primary_pages_render(tmp_path):
                 "/extraction/plain-text",
                 "/normalization",
                 "/mr-analysis",
+                "/mr-batch",
                 "/runs",
                 "/relations",
                 "/database",
@@ -459,6 +461,185 @@ def test_webui_relations_show_normalization_and_mr_readiness(tmp_path):
             assert "accepted" in response.text
             assert "ready" in response.text
             assert f"/mr-analysis?relation_id={relation_id}" in response.text
+            assert 'href="/mr-batch"' in response.text
+            assert 'action="/relations/mr-batch/run"' not in response.text
+
+    asyncio.run(request_page())
+
+
+def test_webui_mr_batch_filters_ready_relations_and_records_failures(
+    tmp_path,
+    monkeypatch,
+):
+    calls = []
+    barrier = threading.Barrier(2)
+
+    def fake_list_relations(project_root: Path, **kwargs):
+        assert project_root == tmp_path
+        assert kwargs["extraction_run_id"] == 7
+        assert kwargs["limit"] == 50
+        return [
+            {
+                "id": 1,
+                "exposure_text": "body mass index",
+                "outcome_text": "urate",
+                "mr_readiness": "ready",
+            },
+            {
+                "id": 2,
+                "exposure_text": "gut microbiota",
+                "outcome_text": "serum urate",
+                "mr_readiness": "ready",
+            },
+            {
+                "id": 3,
+                "exposure_text": "bile acids",
+                "outcome_text": "urate",
+                "mr_readiness": "not_ready",
+            },
+        ]
+
+    def fake_run_mr_analysis_from_form(project_root: Path, **kwargs):
+        barrier.wait(timeout=2)
+        calls.append(kwargs)
+        assert project_root == tmp_path
+        assert kwargs["persist_mr_run"] is True
+        assert kwargs["dataset_pair_strategy"] == "top_ranked_pair"
+        assert kwargs["use_cache"] is True
+        assert kwargs["run_methods"] is False
+        if kwargs["relation_id"] == 2:
+            raise RuntimeError("OpenGWAS unavailable")
+        return {
+            "status": "trait_datasets_selected",
+            "mr_run_id": 42,
+            "failure_reason": None,
+            "failure_message": None,
+        }
+
+    monkeypatch.setattr(webui_services, "list_relations", fake_list_relations)
+    monkeypatch.setattr(
+        webui_services,
+        "run_mr_analysis_from_form",
+        fake_run_mr_analysis_from_form,
+    )
+
+    result = webui_services.run_mr_batch_from_relations(
+        tmp_path,
+        extraction_run_id=7,
+        limit=50,
+        dataset_pair_strategy="top_ranked_pair",
+        use_cache=True,
+        run_methods=False,
+        max_workers=2,
+    )
+
+    assert sorted(call["relation_id"] for call in calls) == [1, 2]
+    assert result["scope_relation_count"] == 3
+    assert result["ready_count"] == 2
+    assert result["skipped_count"] == 1
+    assert result["success_count"] == 1
+    assert result["failed_count"] == 1
+    assert result["items"][0]["mr_run_id"] == 42
+    assert result["items"][1]["status"] == "failed"
+    assert result["items"][1]["failure_message"] == "OpenGWAS unavailable"
+    assert result["max_workers"] == 2
+
+
+def test_webui_mr_batch_submit_renders_summary(tmp_path, monkeypatch):
+    _write_config(tmp_path)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    def fake_run_mr_batch_from_relations(project_root: Path, **kwargs):
+        assert project_root == tmp_path
+        assert kwargs["extraction_run_id"] is None
+        assert kwargs["limit"] == 25
+        assert kwargs["dataset_pair_strategy"] == "ai_best_match"
+        assert kwargs["use_cache"] is True
+        assert kwargs["run_methods"] is True
+        assert kwargs["max_workers"] == 3
+        return {
+            "scope_relation_count": 2,
+            "ready_count": 2,
+            "skipped_count": 0,
+            "success_count": 1,
+            "failed_count": 1,
+            "max_workers": 3,
+            "items": [
+                {
+                    "relation_id": 10,
+                    "exposure_text": "BMI",
+                    "outcome_text": "Urate",
+                    "status": "success",
+                    "workflow_status": "trait_datasets_selected",
+                    "mr_run_id": 99,
+                    "failure_reason": None,
+                    "failure_message": None,
+                },
+                {
+                    "relation_id": 11,
+                    "exposure_text": "Microbiota",
+                    "outcome_text": "Urate",
+                    "status": "failed",
+                    "workflow_status": None,
+                    "mr_run_id": None,
+                    "failure_reason": "RuntimeError",
+                    "failure_message": "network unavailable",
+                },
+            ],
+        }
+
+    monkeypatch.setattr(
+        webui_services,
+        "run_mr_batch_from_relations",
+        fake_run_mr_batch_from_relations,
+    )
+
+    async def submit_form():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.post(
+                "/mr-batch/run",
+                data={
+                    "limit": "25",
+                    "dataset_pair_strategy": "ai_best_match",
+                    "population": "ALL",
+                    "max_workers": "3",
+                    "use_cache": "on",
+                    "run_methods": "on",
+                },
+            )
+            assert response.status_code == 200
+            assert "MR batch completed: 1 succeeded, 1 failed, 0 skipped." in (
+                response.text
+            )
+            assert "Batch Result" in response.text
+            assert "/mr-runs/99" in response.text
+            assert "network unavailable" in response.text
+
+    asyncio.run(submit_form())
+
+
+def test_webui_mr_batch_page_renders_scope_and_controls(tmp_path):
+    relation_id = _write_relation_database(tmp_path)
+    _write_relation_normalizations(tmp_path, relation_id)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get("/mr-batch")
+            assert response.status_code == 200
+            assert "MR Batch" in response.text
+            assert 'action="/mr-batch/run"' in response.text
+            assert "Run MR for ready relations" in response.text
+            assert 'name="max_workers" value="4"' in response.text
+            assert "Gut microbiota" in response.text
+            assert "serum urate" in response.text
+            assert "ready" in response.text
 
     asyncio.run(request_page())
 

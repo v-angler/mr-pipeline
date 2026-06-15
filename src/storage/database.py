@@ -23,6 +23,9 @@ def sqlite_path_from_config(config: dict[str, Any], project_root: Path | None = 
 
 def connect_database(config: dict[str, Any], project_root: Path | None = None) -> sqlite3.Connection:
     """Open the configured SQLite database with foreign-key enforcement enabled."""
-    connection = sqlite3.connect(sqlite_path_from_config(config, project_root))
+    connection = sqlite3.connect(
+        sqlite_path_from_config(config, project_root),
+        timeout=30,
+    )
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
