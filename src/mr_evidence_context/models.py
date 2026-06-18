@@ -138,3 +138,11 @@ class MREvidenceContextItem:
     supporting_excerpt: str | None = None
     created_at: str | None = None
     id: int | None = None
+
+
+@dataclass(frozen=True)
+class MREvidenceContextDetail:
+    """One evidence-context check and all literature classifications it contains."""
+
+    check: MREvidenceContextCheck
+    items: list[MREvidenceContextItem]
