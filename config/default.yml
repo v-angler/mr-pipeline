@@ -111,14 +111,12 @@ ontology:
     - SNOMEDCT_US
     - HPO
 
-hypothesis:
-  min_cooccurrence_count: 2
-  min_score: 0.6
-  deduplicate: true
-  ranking_weights:
-    literature_support: 0.4
-    entity_confidence: 0.3
-    ontology_match: 0.3
+# Reserved for Stage 4 post-MR evidence context classification.
+# This stage classifies completed MR results against prior MR studies, RCTs,
+# reviews, and the source observational claim.
+mr_evidence_context:
+  max_pubmed_hits_per_query: 20
+  keep_irrelevant_items: false
 
 gwas:
   provider: opengwas

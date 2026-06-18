@@ -16,7 +16,7 @@ This project aims to overcome the limitations of existing MR pipelines by develo
 - **NLP-Based Extraction**: Uses advanced biomedical NLP tools for Named Entity Recognition (NER) and dependency parsing to identify plausible exposure–outcome pairs
 - **Ontology Integration**: Performs concept normalization using biomedical ontologies (e.g., UMLS) for consistent terminology
 - **Automated MR Analysis**: Retrieves GWAS summary statistics and applies multiple MR methods (IVW, MR-Egger, MR-PRESSO, etc.) for robust causal inference
-- **Hypothesis Generation**: Discovers novel exposure–outcome relationships through literature mining and co-mention analysis
+- **MR Evidence Context Classification**: Classifies completed MR results against prior MR studies, RCT evidence, reviews, and source observational claims
 - **Comprehensive Reporting**: Automatically generates reports with interpretations, visualizations, and summary tables
 - **Interpretable Results**: Provides transparent and reproducible analyses, addressing limitations of opaque LLM-based approaches
 
@@ -24,7 +24,7 @@ This project aims to overcome the limitations of existing MR pipelines by develo
 
 1. **Literature Collection**: Collect candidate exposure–outcome hypotheses from biomedical literature databases (e.g., PubMed) using APIs and relevant search queries
 2. **NLP Integration**: Evaluate and integrate existing biomedical NLP tools for Named Entity Recognition (NER) and dependency parsing to automatically extract and structure plausible exposure–outcome pairs from unstructured text
-3. **End-to-End Automation**: Build and deploy an automated system that combines NLP-based hypothesis generation with MR-based causal evaluation using publicly available GWAS summary statistics
+3. **End-to-End Automation**: Build and deploy an automated system that combines NLP-based exposure-outcome extraction, MR-based causal evaluation, and post-MR evidence context classification
 4. **Performance Assessment**: Assess the pipeline's performance in terms of accuracy, coverage, and scalability using known causal relationships as references
 
 ## Pipeline Architecture
@@ -44,9 +44,9 @@ The pipeline consists of seven main stages:
 - Harmonize SNP data and apply a suite of Mendelian Randomization methods with Genal Python Package
 - Infer potential causal relationships between exposures and outcomes
 
-### Stage 4: Hypothesis Generation
-- Mine literature to find co-mentioned or causally linked traits
-- Generate novel exposure–outcome hypotheses
+### Stage 4: MR Evidence Context Classification
+- Identify whether completed MR results are already covered by prior MR studies, RCTs, systematic reviews, or meta-analyses
+- Classify agreement or disagreement between the current MR result, the source observational claim, and existing biomedical evidence
 
 ### Stage 5: Generate Automated Reports
 - Automatically generate comprehensive reports including:
@@ -129,7 +129,7 @@ The project is expected to produce:
    - GWAS data harmonization
    - Statistical MR methodologies
 
-2. **Novel Hypothesis Discovery**: A ranked list of plausible, novel exposure–outcome relationships not yet explored in the literature
+2. **MR Evidence Context Catalog**: A classified catalog of completed MR results by prior MR status, RCT status, source-literature agreement, and interpretation category
 
 3. **Quality Control**: A catalog of methodological inconsistencies or errors found in existing MR studies
 

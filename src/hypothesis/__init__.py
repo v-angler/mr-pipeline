@@ -1,1 +1,1 @@
-"""Hypothesis generation package placeholder."""
+"""Post-MR evidence context classification for completed MR results."""

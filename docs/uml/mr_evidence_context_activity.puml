@@ -1,0 +1,104 @@
+@startuml mr-evidence-context-activity
+title MR Evidence Context Activity Diagram
+
+skinparam shadowing false
+
+start
+
+:Select completed MR run\nor MR result to evaluate;
+:Load MR run metadata,\nselected GWAS traits,\nMR estimates, diagnostics,\nand relation provenance;
+
+if (MR run has usable\nresult summary?) then (yes)
+  :Classify current MR direction\nand statistical result category;
+  :Classify MR quality status\nand trait-match status;
+else (no)
+  :Record evidence context status\nas not_applicable_no_mr_result;
+  stop
+endif
+
+if (Source relation and evidence\nare available?) then (yes)
+  :Load extracted exposure,\noutcome, effect sign,\nand source literature snippets;
+  :Compare current MR direction\nwith extracted observational claim;
+else (no)
+  :Mark original-literature\ncomparison as unavailable;
+endif
+
+:Build exposure and outcome\nsearch term sets from normalized\nconcepts, labels, synonyms,\nand selected GWAS trait names;
+:Build deterministic PubMed\nbase queries for prior MR,\nRCTs, reviews, and observational\nliterature;
+
+if (AI client available?) then (yes)
+  :Load AI task config and prompt\nfor evidence_query_generation;
+  :Build query-generation payload\nfrom concepts, synonyms, GWAS traits,\nand deterministic base queries;
+  :Ask AI for additional\nquery variants;
+  :Validate and merge AI queries\nwith deterministic base queries;
+else (no)
+  :Use deterministic\nbase queries only;
+endif
+
+repeat
+  :Run next PubMed query family\nand collect PMIDs;
+repeat while (More query families?) is (yes) not (no)
+
+if (PMIDs found?) then (yes)
+  :Deduplicate PMIDs across\nquery families;
+  :Fetch PubMed metadata\nand abstracts for retrieved hits;
+
+  if (AI client available?) then (yes)
+    :Load AI task config and prompt\nfor evidence_article_classification;
+  else (no)
+    :Mark semantic article\nclassification unavailable;
+  endif
+
+  repeat
+    :Read next article;
+    :Extract deterministic\npublication-type and keyword hints;
+
+    if (AI client available?) then (yes)
+      :Build article-classification payload\nwith title, abstract, metadata,\ncurrent traits, and deterministic hints;
+      :Ask AI to classify evidence type,\ndirection, reported result,\nrelevance, and comparability;
+      :Validate structured output\nagainst fixed classification enums;
+    else (no)
+      :Classify from deterministic\nmetadata when possible; otherwise\nmark uncertain;
+    endif
+
+    if (Classification valid and\nevidence item relevant?) then (yes)
+      :Store evidence item\nwith PMID, title, year,\ntype, direction, result,\nand rationale;
+    else (no)
+      :Store irrelevant or uncertain\nclassification, or discard\nirrelevant item by config;
+    endif
+  repeat while (More articles?) is (yes) not (no)
+else (no)
+  :Record no PubMed context\nhits for current search terms;
+endif
+
+:Aggregate classified evidence\nby type, direction, and result;
+
+if (Prior MR evidence found?) then (yes)
+  :Compare current MR result\nwith prior MR direction,\nresult category, and conclusion;
+else (no)
+  :Mark prior MR status as\nnot_found_by_current_search;
+endif
+
+if (RCT evidence found?) then (yes)
+  :Compare current MR result\nwith RCT intervention,\noutcome endpoint,\nand conclusion;
+else (no)
+  :Mark RCT status as\nnot_found_by_current_search;
+endif
+
+:Assign independent classifications\nfor prior MR status,\nRCT status, source-observation\nalignment, and review status;
+
+if (AI client available?) then (yes)
+  :Load AI task config and prompt\nfor evidence_context_interpretation;
+  :Build interpretation payload\nfrom MR result, source claim,\nand classified evidence items;
+  :Ask AI for an interpretation\ncategory and concise rationale;
+  :Validate that AI interpretation\nis supported by stored classifications\nand cited evidence items;
+else (no)
+  :Leave interpretation category\nunavailable;
+endif
+
+:Persist evidence context check,\nclassification dimensions, queries,\nevidence items, and summary;
+:Show Evidence Context panel\non MR run detail page;
+
+stop
+
+@enduml

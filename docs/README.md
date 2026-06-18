@@ -13,6 +13,8 @@ MR pipeline.
   OpenGWAS access and Genal setup.
 - `mr_analysis_design.md`: MR trait matching, dataset-pair planning, and pair
   execution strategy notes.
+- `webui_workflow_todo.md`: planned background jobs, progress pages, and
+  workflow reliability follow-ups for the WebUI.
 - `ai_review_todo.md`: planned AI-only review checks for normalization,
   relation extraction, GWAS trait matching, and MR results.
 - `../tests/notebooks/exposure_outcome_extraction.example.ipynb`: smoke-test notebook for
@@ -38,6 +40,9 @@ MR pipeline.
   AI-assisted Gilda entity normalization review and retry.
 - `uml/mr_analysis_activity.puml`: activity diagram for converting accepted
   exposure-outcome relations into Genal-based MR analyses.
+- `uml/mr_evidence_context_activity.puml`: activity diagram for classifying
+  completed MR results against prior MR, RCT, review, and source-observation
+  evidence.
 - `uml/webui_component.puml`: component diagram for the local FastAPI/Jinja2/HTMX
   pipeline workbench.
 - `uml/pipeline_database_er.puml`: Crow's Foot ER diagram for the planned
