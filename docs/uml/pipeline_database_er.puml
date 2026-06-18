@@ -240,6 +240,40 @@ entity "mr_results" as mr_results {
   UNIQUE(mr_run_id, method_name)
 }
 
+entity "mr_evidence_context_checks" as mr_evidence_context_checks {
+  * id : INTEGER <<PK>>
+  --
+  mr_run_id : INTEGER <<FK, INDEX>>
+  status : TEXT <<INDEX>>
+  prior_mr_status : TEXT <<INDEX>>
+  rct_status : TEXT <<INDEX>>
+  source_observation_alignment : TEXT <<INDEX>>
+  interpretation_category : TEXT <<INDEX>>
+  interpretation_summary : TEXT
+  query_json : TEXT
+  config_json : TEXT
+  failure_message : TEXT
+  started_at : TEXT
+  finished_at : TEXT
+}
+
+entity "mr_evidence_context_items" as mr_evidence_context_items {
+  * id : INTEGER <<PK>>
+  --
+  check_id : INTEGER <<FK, INDEX>>
+  literature_id : INTEGER <<FK, INDEX>>
+  evidence_type : TEXT <<INDEX>>
+  study_direction : TEXT <<INDEX>>
+  reported_result : TEXT <<INDEX>>
+  relevance : TEXT <<INDEX>>
+  comparability : TEXT <<INDEX>>
+  rationale : TEXT
+  supporting_excerpt : TEXT
+  created_at : TEXT
+  --
+  UNIQUE(check_id, literature_id)
+}
+
 literature_records ||--|{ literature_sections : contains
 literature_records ||--o{ literature_authorships : has
 authors ||--o{ literature_authorships : writes
@@ -262,5 +296,8 @@ entity_normalizations |o--o{ mr_gwas_dataset_selections : matched_from
 mr_runs ||--o{ mr_instruments : uses
 mr_runs ||--o{ mr_harmonized_snps : harmonizes
 mr_runs ||--o{ mr_results : produces
+mr_runs ||--o{ mr_evidence_context_checks : evaluated_by
+mr_evidence_context_checks ||--o{ mr_evidence_context_items : contains
+literature_records ||--o{ mr_evidence_context_items : evidence_for
 
 @enduml

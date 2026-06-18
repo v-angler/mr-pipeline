@@ -31,7 +31,7 @@ Add first-class background jobs and progress pages for long-running workflows:
 
 - Add incremental extraction/normalization matching so database extraction does
   not always reprocess every stored literature section.
-- Add a review queue for unresolved entity normalizations and uncertain GWAS
-  trait matches.
+- Add an automated retry/resolution queue for unresolved entity normalizations
+  and uncertain GWAS trait matches.
 - Add aggregate quality dashboards for extraction confidence, normalization
   acceptance, MR trait-match status, and MR method result availability.

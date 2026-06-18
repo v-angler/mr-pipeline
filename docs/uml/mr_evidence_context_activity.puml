@@ -5,7 +5,7 @@ skinparam shadowing false
 
 start
 
-:Select completed MR run\nor MR result to evaluate;
+:Select completed MR run\nto evaluate;
 :Load MR run metadata,\nselected GWAS traits,\nMR estimates, diagnostics,\nand relation provenance;
 
 if (MR run has usable\nresult summary?) then (yes)
@@ -85,7 +85,7 @@ else (no)
   :Mark RCT status as\nnot_found_by_current_search;
 endif
 
-:Assign independent classifications\nfor prior MR status,\nRCT status, source-observation\nalignment, and review status;
+:Assign independent classifications\nfor prior MR status, RCT status,\nand source-observation alignment;
 
 if (AI client available?) then (yes)
   :Load AI task config and prompt\nfor evidence_context_interpretation;
@@ -96,7 +96,7 @@ else (no)
   :Leave interpretation category\nunavailable;
 endif
 
-:Persist evidence context check,\nclassification dimensions, queries,\nevidence items, and summary;
+:Persist evidence context check,\nevidence-context classifications,\nqueries, evidence items, and summary;
 :Show Evidence Context panel\non MR run detail page;
 
 stop
