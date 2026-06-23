@@ -212,7 +212,13 @@ def _get_text(endpoint: str, params: dict[str, Any], literature_config: dict[str
     """Return an E-utilities response body, using optional cache and retry settings."""
     cache_path = _cache_path(endpoint, params, literature_config)
     if cache_path is not None and cache_path.exists():
-        return cache_path.read_text(encoding="utf-8")
+        cached_text = cache_path.read_text(encoding="utf-8")
+        try:
+            _validate_response_text(cached_text, params)
+        except requests.RequestException:
+            cache_path.unlink()
+        else:
+            return cached_text
 
     text = _request_text(endpoint, params, literature_config)
     if cache_path is not None:
@@ -231,6 +237,7 @@ def _request_text(endpoint: str, params: dict[str, Any], literature_config: dict
         try:
             response = requests.get(endpoint, params=params, timeout=timeout_seconds)
             response.raise_for_status()
+            _validate_response_text(response.text, params)
             return response.text
         except requests.RequestException as error:
             last_error = error
@@ -239,6 +246,23 @@ def _request_text(endpoint: str, params: dict[str, Any], literature_config: dict
             time.sleep(min(2**attempt, 8))
 
     raise last_error or requests.RequestException("NCBI request failed")
+
+
+def _validate_response_text(text: str, params: dict[str, Any]) -> None:
+    """Reject HTTP-200 E-utilities error bodies before caching or parsing."""
+    if str(params.get("retmode", "")).lower() != "xml":
+        return
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as error:
+        raise requests.RequestException(
+            f"NCBI returned invalid XML: {error}"
+        ) from error
+
+    error_node = root.find(".//ERROR")
+    if error_node is not None:
+        message = _clean_text(" ".join(error_node.itertext())) or "unknown error"
+        raise requests.RequestException(f"NCBI returned an XML error: {message}")
 
 
 def _cache_path(endpoint: str, params: dict[str, Any], literature_config: dict[str, Any]) -> Path | None:
@@ -326,7 +350,7 @@ def _normalize_author_name(
 
 
 def _parse_pubmed_terms(article: ET.Element) -> list[LiteratureTerm]:
-    """Parse keyword and MeSH terms from PubMed metadata."""
+    """Parse keyword, MeSH, and publication-type terms from PubMed metadata."""
     terms: list[LiteratureTerm] = []
     for keyword in article.findall(".//KeywordList/Keyword"):
         text = _element_text(keyword)
@@ -337,6 +361,11 @@ def _parse_pubmed_terms(article: ET.Element) -> list[LiteratureTerm]:
         text = _element_text(descriptor)
         if text:
             terms.append(LiteratureTerm(term_type="mesh", term=text))
+
+    for publication_type in article.findall(".//PublicationTypeList/PublicationType"):
+        text = _element_text(publication_type)
+        if text:
+            terms.append(LiteratureTerm(term_type="publication_type", term=text))
 
     return terms
 

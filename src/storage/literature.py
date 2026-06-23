@@ -167,21 +167,17 @@ def _replace_child_rows(
     record: LiteratureRecord,
 ) -> None:
     """Replace one-to-many child rows after the parent article is upserted."""
-    connection.execute("DELETE FROM literature_sections WHERE literature_id = ?", (literature_id,))
     connection.execute("DELETE FROM literature_authorships WHERE literature_id = ?", (literature_id,))
     connection.execute("DELETE FROM literature_terms WHERE literature_id = ?", (literature_id,))
 
+    _upsert_sections(connection, literature_id, record)
+    _delete_unreferenced_stale_sections(connection, literature_id, record)
     connection.executemany(
         """
-        INSERT INTO literature_sections (
-            literature_id, section_type, section_order, section_title, section_text
-        )
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO literature_terms (literature_id, term_type, term)
+        VALUES (?, ?, ?)
         """,
-        [
-            (literature_id, section.section_type, section.order, section.title, section.text)
-            for section in record.sections
-        ],
+        [(literature_id, term.term_type, term.term) for term in record.terms],
     )
     for author in record.authors:
         author_id = _upsert_author(connection, author)
@@ -192,13 +188,68 @@ def _replace_child_rows(
             """,
             (literature_id, author_id, author.order),
         )
+
+
+def _upsert_sections(
+    connection: sqlite3.Connection,
+    literature_id: int,
+    record: LiteratureRecord,
+) -> None:
+    """Update sections in place so extraction provenance keeps stable IDs."""
     connection.executemany(
         """
-        INSERT INTO literature_terms (literature_id, term_type, term)
-        VALUES (?, ?, ?)
+        INSERT INTO literature_sections (
+            literature_id, section_type, section_order, section_title, section_text
+        )
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(literature_id, section_order) DO UPDATE SET
+            section_type = excluded.section_type,
+            section_title = excluded.section_title,
+            section_text = excluded.section_text
         """,
-        [(literature_id, term.term_type, term.term) for term in record.terms],
+        [
+            (literature_id, section.section_type, section.order, section.title, section.text)
+            for section in record.sections
+        ],
     )
+
+
+def _delete_unreferenced_stale_sections(
+    connection: sqlite3.Connection,
+    literature_id: int,
+    record: LiteratureRecord,
+) -> None:
+    """Remove obsolete sections only when no downstream provenance uses them."""
+    incoming_orders = [section.order for section in record.sections]
+    clauses = ["literature_id = ?"]
+    values: list[int] = [literature_id]
+    if incoming_orders:
+        placeholders = ", ".join("?" for _ in incoming_orders)
+        clauses.append(f"section_order NOT IN ({placeholders})")
+        values.extend(incoming_orders)
+
+    for table_name in ("extracted_entities", "relation_evidence"):
+        if _table_exists(connection, table_name):
+            clauses.append(
+                f"NOT EXISTS (SELECT 1 FROM {table_name} "
+                f"WHERE {table_name}.section_id = literature_sections.id)"
+            )
+    connection.execute(
+        f"DELETE FROM literature_sections WHERE {' AND '.join(clauses)}",
+        values,
+    )
+
+
+def _table_exists(connection: sqlite3.Connection, table_name: str) -> bool:
+    row = connection.execute(
+        """
+        SELECT 1
+        FROM sqlite_master
+        WHERE type = 'table' AND name = ?
+        """,
+        (table_name,),
+    ).fetchone()
+    return row is not None
 
 
 def _upsert_author(connection: sqlite3.Connection, author) -> int:

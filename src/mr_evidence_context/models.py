@@ -35,6 +35,7 @@ class SourceObservationAlignment(str, Enum):
 
     ALIGNED = "aligned"
     CONFLICTING = "conflicting"
+    INCONCLUSIVE = "inconclusive"
     MIXED = "mixed"
     UNAVAILABLE = "unavailable"
     UNCERTAIN = "uncertain"
@@ -54,6 +55,8 @@ class InterpretationCategory(str, Enum):
 class EvidenceType(str, Enum):
     """Evidence design represented by one literature record."""
 
+    MENDELIAN_RANDOMIZATION = "mendelian_randomization"
+    # Legacy values remain readable for checks created before fact extraction.
     PRIOR_MR = "prior_mr"
     REVERSE_MR = "reverse_mr"
     BIDIRECTIONAL_MR = "bidirectional_mr"
@@ -104,6 +107,37 @@ class EvidenceComparability(str, Enum):
     UNCERTAIN = "uncertain"
 
 
+class ExposureMatch(str, Enum):
+    """Relationship between an article exposure and the current MR exposure."""
+
+    EXACT = "exact"
+    EQUIVALENT = "equivalent"
+    MECHANISTICALLY_RELATED = "mechanistically_related"
+    DIFFERENT = "different"
+    UNCERTAIN = "uncertain"
+
+
+class OutcomeMatch(str, Enum):
+    """Relationship between an article outcome and the current MR outcome."""
+
+    EXACT = "exact"
+    EQUIVALENT = "equivalent"
+    RELATED = "related"
+    DIFFERENT = "different"
+    UNCERTAIN = "uncertain"
+
+
+class QuestionRelationship(str, Enum):
+    """Deterministically derived relationship to the current MR question."""
+
+    DIRECT = "direct"
+    MECHANISTICALLY_RELATED = "mechanistically_related"
+    SAME_OUTCOME_ONLY = "same_outcome_only"
+    RELATED_OUTCOME = "related_outcome"
+    UNRELATED = "unrelated"
+    UNCERTAIN = "uncertain"
+
+
 @dataclass
 class MREvidenceContextCheck:
     """One post-MR evidence-context evaluation."""
@@ -115,6 +149,7 @@ class MREvidenceContextCheck:
     source_observation_alignment: SourceObservationAlignment | None = None
     interpretation_category: InterpretationCategory | None = None
     interpretation_summary: str | None = None
+    synthesis: dict[str, Any] = field(default_factory=dict)
     queries: list[dict[str, Any]] = field(default_factory=list)
     config: dict[str, Any] = field(default_factory=dict)
     failure_message: str | None = None
@@ -125,7 +160,7 @@ class MREvidenceContextCheck:
 
 @dataclass
 class MREvidenceContextItem:
-    """Classification of one literature record within an evidence check."""
+    """Extracted facts and question match for one literature record."""
 
     check_id: int
     literature_id: int
@@ -134,6 +169,12 @@ class MREvidenceContextItem:
     reported_result: ReportedResult = ReportedResult.UNCERTAIN
     relevance: EvidenceRelevance = EvidenceRelevance.UNCERTAIN
     comparability: EvidenceComparability = EvidenceComparability.UNCERTAIN
+    reported_exposure: str | None = None
+    reported_outcome: str | None = None
+    exposure_match: ExposureMatch = ExposureMatch.UNCERTAIN
+    outcome_match: OutcomeMatch = OutcomeMatch.UNCERTAIN
+    question_relationship: QuestionRelationship = QuestionRelationship.UNCERTAIN
+    mechanistic_pathway: str | None = None
     rationale: str | None = None
     supporting_excerpt: str | None = None
     created_at: str | None = None

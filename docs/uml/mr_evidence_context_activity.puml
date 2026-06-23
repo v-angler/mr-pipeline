@@ -44,7 +44,7 @@ if (PMIDs found?) then (yes)
   :Fetch PubMed metadata\nand abstracts for retrieved hits;
 
   if (AI client available?) then (yes)
-    :Load AI task config and prompt\nfor evidence_article_classification;
+    :Load AI task config and prompt\nfor evidence_article_extraction;
   else (no)
     :Mark semantic article\nclassification unavailable;
   endif
@@ -54,15 +54,16 @@ if (PMIDs found?) then (yes)
     :Extract deterministic\npublication-type and keyword hints;
 
     if (AI client available?) then (yes)
-      :Build article-classification payload\nwith title, abstract, metadata,\ncurrent traits, and deterministic hints;
-      :Ask AI to classify evidence type,\ndirection, reported result,\nrelevance, and comparability;
-      :Validate structured output\nagainst fixed classification enums;
+      :Build article fact-extraction payload\nwith title, abstract, metadata,\nand current MR question;
+      :Ask AI to extract study design,\nreported exposure/outcome,\ndirection, result, and match facts;
+      :Validate extracted facts\nagainst enums and source text;
+      :Derive question relationship\nfrom exposure and outcome matches;
     else (no)
       :Classify from deterministic\nmetadata when possible; otherwise\nmark uncertain;
     endif
 
-    if (Classification valid and\nevidence item relevant?) then (yes)
-      :Store evidence item\nwith PMID, title, year,\ntype, direction, result,\nand rationale;
+    if (Facts valid and item is direct\nor mechanistically related?) then (yes)
+      :Store evidence item\nwith extracted question,\nstudy facts, match relationship,\nand source excerpt;
     else (no)
       :Store irrelevant or uncertain\nclassification, or discard\nirrelevant item by config;
     endif
@@ -71,15 +72,15 @@ else (no)
   :Record no PubMed context\nhits for current search terms;
 endif
 
-:Aggregate classified evidence\nby type, direction, and result;
+:Group evidence into direct,\nmechanistically related,\nsame-outcome-only, unrelated,\nand uncertain sets;
 
-if (Prior MR evidence found?) then (yes)
+if (Direct prior MR evidence found?) then (yes)
   :Compare current MR result\nwith prior MR direction,\nresult category, and conclusion;
 else (no)
   :Mark prior MR status as\nnot_found_by_current_search;
 endif
 
-if (RCT evidence found?) then (yes)
+if (Direct RCT evidence found?) then (yes)
   :Compare current MR result\nwith RCT intervention,\noutcome endpoint,\nand conclusion;
 else (no)
   :Mark RCT status as\nnot_found_by_current_search;
@@ -88,10 +89,10 @@ endif
 :Assign independent classifications\nfor prior MR status, RCT status,\nand source-observation alignment;
 
 if (AI client available?) then (yes)
-  :Load AI task config and prompt\nfor evidence_context_interpretation;
-  :Build interpretation payload\nfrom MR result, source claim,\nand classified evidence items;
-  :Ask AI for an interpretation\ncategory and concise rationale;
-  :Validate that AI interpretation\nis supported by stored classifications\nand cited evidence items;
+  :Load AI task config and prompt\nfor evidence_context_synthesis;
+  :Build synthesis payload from\ncurrent MR, direct evidence, and\nmechanistically related evidence;
+  :Ask AI to summarize research\nprogress, consensus, conflicts,\nand evidence gaps;
+  :Validate cited literature IDs\nagainst eligible stored items;
 else (no)
   :Leave interpretation category\nunavailable;
 endif

@@ -20,14 +20,18 @@ from .models import (
     EvidenceContextCheckStatus,
     EvidenceRelevance,
     EvidenceType,
+    ExposureMatch,
     InterpretationCategory,
     MREvidenceContextCheck,
     MREvidenceContextDetail,
     MREvidenceContextItem,
+    OutcomeMatch,
+    QuestionRelationship,
     ReportedResult,
     SourceObservationAlignment,
     StudyDirection,
 )
+from .workflow import run_evidence_context_check
 
 __all__ = [
     "EvidenceComparability",
@@ -35,10 +39,13 @@ __all__ = [
     "EvidenceContextCheckStatus",
     "EvidenceRelevance",
     "EvidenceType",
+    "ExposureMatch",
     "InterpretationCategory",
     "MREvidenceContextCheck",
     "MREvidenceContextDetail",
     "MREvidenceContextItem",
+    "OutcomeMatch",
+    "QuestionRelationship",
     "ReportedResult",
     "SourceObservationAlignment",
     "StudyDirection",
@@ -54,4 +61,5 @@ __all__ = [
     "load_evidence_context_item",
     "update_evidence_context_check",
     "update_evidence_context_item",
+    "run_evidence_context_check",
 ]

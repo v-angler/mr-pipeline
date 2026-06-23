@@ -43,6 +43,15 @@ ai:
     gwas_pair_selection:
       thinking_enabled: true
       reasoning_effort: high
+    evidence_query_generation:
+      thinking_enabled: false
+      reasoning_effort: null
+    evidence_article_extraction:
+      thinking_enabled: false
+      reasoning_effort: null
+    evidence_context_synthesis:
+      thinking_enabled: true
+      reasoning_effort: high
 
 literature:
   provider: pubmed
@@ -116,7 +125,7 @@ ontology:
 # reviews, and the source observational claim.
 mr_evidence_context:
   max_pubmed_hits_per_query: 20
-  keep_irrelevant_items: false
+  keep_irrelevant_items: true
 
 gwas:
   provider: opengwas

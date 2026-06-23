@@ -250,6 +250,7 @@ entity "mr_evidence_context_checks" as mr_evidence_context_checks {
   source_observation_alignment : TEXT <<INDEX>>
   interpretation_category : TEXT <<INDEX>>
   interpretation_summary : TEXT
+  synthesis_json : TEXT
   query_json : TEXT
   config_json : TEXT
   failure_message : TEXT
@@ -267,6 +268,12 @@ entity "mr_evidence_context_items" as mr_evidence_context_items {
   reported_result : TEXT <<INDEX>>
   relevance : TEXT <<INDEX>>
   comparability : TEXT <<INDEX>>
+  reported_exposure : TEXT
+  reported_outcome : TEXT
+  exposure_match : TEXT <<INDEX>>
+  outcome_match : TEXT <<INDEX>>
+  question_relationship : TEXT <<INDEX>>
+  mechanistic_pathway : TEXT
   rationale : TEXT
   supporting_excerpt : TEXT
   created_at : TEXT

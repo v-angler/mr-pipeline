@@ -14,10 +14,13 @@ from .models import (
     EvidenceContextCheckStatus,
     EvidenceRelevance,
     EvidenceType,
+    ExposureMatch,
     InterpretationCategory,
     MREvidenceContextCheck,
     MREvidenceContextDetail,
     MREvidenceContextItem,
+    OutcomeMatch,
+    QuestionRelationship,
     ReportedResult,
     SourceObservationAlignment,
     StudyDirection,
@@ -44,6 +47,7 @@ def initialize_evidence_context_schema(connection: sqlite3.Connection) -> None:
             source_observation_alignment TEXT,
             interpretation_category TEXT,
             interpretation_summary TEXT,
+            synthesis_json TEXT NOT NULL,
             query_json TEXT NOT NULL,
             config_json TEXT NOT NULL,
             failure_message TEXT,
@@ -61,6 +65,12 @@ def initialize_evidence_context_schema(connection: sqlite3.Connection) -> None:
             reported_result TEXT NOT NULL,
             relevance TEXT NOT NULL,
             comparability TEXT NOT NULL,
+            reported_exposure TEXT,
+            reported_outcome TEXT,
+            exposure_match TEXT NOT NULL,
+            outcome_match TEXT NOT NULL,
+            question_relationship TEXT NOT NULL,
+            mechanistic_pathway TEXT,
             rationale TEXT,
             supporting_excerpt TEXT,
             created_at TEXT NOT NULL,
@@ -109,6 +119,38 @@ def initialize_evidence_context_schema(connection: sqlite3.Connection) -> None:
         ON mr_evidence_context_items(comparability);
         """
     )
+    _ensure_column(
+        connection,
+        "mr_evidence_context_checks",
+        "synthesis_json",
+        "TEXT NOT NULL DEFAULT '{}'",
+    )
+    for column_name, definition in (
+        ("reported_exposure", "TEXT"),
+        ("reported_outcome", "TEXT"),
+        ("exposure_match", "TEXT NOT NULL DEFAULT 'uncertain'"),
+        ("outcome_match", "TEXT NOT NULL DEFAULT 'uncertain'"),
+        ("question_relationship", "TEXT NOT NULL DEFAULT 'uncertain'"),
+        ("mechanistic_pathway", "TEXT"),
+    ):
+        _ensure_column(
+            connection,
+            "mr_evidence_context_items",
+            column_name,
+            definition,
+        )
+    connection.executescript(
+        """
+        CREATE INDEX IF NOT EXISTS idx_evidence_context_items_exposure_match
+        ON mr_evidence_context_items(exposure_match);
+
+        CREATE INDEX IF NOT EXISTS idx_evidence_context_items_outcome_match
+        ON mr_evidence_context_items(outcome_match);
+
+        CREATE INDEX IF NOT EXISTS idx_evidence_context_items_question_relationship
+        ON mr_evidence_context_items(question_relationship);
+        """
+    )
     connection.commit()
 
 
@@ -124,9 +166,9 @@ def create_evidence_context_check(
         INSERT INTO mr_evidence_context_checks (
             mr_run_id, status, prior_mr_status, rct_status,
             source_observation_alignment, interpretation_category,
-            interpretation_summary, query_json, config_json, failure_message,
-            started_at, finished_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            interpretation_summary, synthesis_json, query_json, config_json,
+            failure_message, started_at, finished_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         _check_values(check),
     )
@@ -154,6 +196,7 @@ def update_evidence_context_check(
             source_observation_alignment = ?,
             interpretation_category = ?,
             interpretation_summary = ?,
+            synthesis_json = ?,
             query_json = ?,
             config_json = ?,
             failure_message = ?,
@@ -227,9 +270,11 @@ def create_evidence_context_item(
         """
         INSERT INTO mr_evidence_context_items (
             check_id, literature_id, evidence_type, study_direction,
-            reported_result, relevance, comparability, rationale,
+            reported_result, relevance, comparability, reported_exposure,
+            reported_outcome, exposure_match, outcome_match,
+            question_relationship, mechanistic_pathway, rationale,
             supporting_excerpt, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         _item_values(item),
     )
@@ -256,6 +301,12 @@ def update_evidence_context_item(
             reported_result = ?,
             relevance = ?,
             comparability = ?,
+            reported_exposure = ?,
+            reported_outcome = ?,
+            exposure_match = ?,
+            outcome_match = ?,
+            question_relationship = ?,
+            mechanistic_pathway = ?,
             rationale = ?,
             supporting_excerpt = ?,
             created_at = ?
@@ -324,15 +375,17 @@ _CHECK_SELECT = """
     SELECT
         id, mr_run_id, status, prior_mr_status, rct_status,
         source_observation_alignment, interpretation_category,
-        interpretation_summary, query_json, config_json, failure_message,
-        started_at, finished_at
+        interpretation_summary, synthesis_json, query_json, config_json,
+        failure_message, started_at, finished_at
     FROM mr_evidence_context_checks
 """
 
 _ITEM_SELECT = """
     SELECT
         id, check_id, literature_id, evidence_type, study_direction,
-        reported_result, relevance, comparability, rationale,
+        reported_result, relevance, comparability, reported_exposure,
+        reported_outcome, exposure_match, outcome_match,
+        question_relationship, mechanistic_pathway, rationale,
         supporting_excerpt, created_at
     FROM mr_evidence_context_items
 """
@@ -347,6 +400,7 @@ def _check_values(check: MREvidenceContextCheck) -> tuple[Any, ...]:
         _optional_enum_value(check.source_observation_alignment),
         _optional_enum_value(check.interpretation_category),
         check.interpretation_summary,
+        _json_dumps(check.synthesis),
         _json_dumps(check.queries),
         _json_dumps(check.config),
         check.failure_message,
@@ -364,6 +418,12 @@ def _item_values(item: MREvidenceContextItem) -> tuple[Any, ...]:
         item.reported_result.value,
         item.relevance.value,
         item.comparability.value,
+        item.reported_exposure,
+        item.reported_outcome,
+        item.exposure_match.value,
+        item.outcome_match.value,
+        item.question_relationship.value,
+        item.mechanistic_pathway,
         item.rationale,
         item.supporting_excerpt,
         item.created_at,
@@ -380,11 +440,12 @@ def _check_from_row(row: sqlite3.Row | tuple[Any, ...]) -> MREvidenceContextChec
         source_observation_alignment=_optional_enum(SourceObservationAlignment, row[5]),
         interpretation_category=_optional_enum(InterpretationCategory, row[6]),
         interpretation_summary=row[7],
-        queries=json.loads(row[8]),
-        config=json.loads(row[9]),
-        failure_message=row[10],
-        started_at=row[11],
-        finished_at=row[12],
+        synthesis=json.loads(row[8]),
+        queries=json.loads(row[9]),
+        config=json.loads(row[10]),
+        failure_message=row[11],
+        started_at=row[12],
+        finished_at=row[13],
     )
 
 
@@ -398,9 +459,15 @@ def _item_from_row(row: sqlite3.Row | tuple[Any, ...]) -> MREvidenceContextItem:
         reported_result=ReportedResult(row[5]),
         relevance=EvidenceRelevance(row[6]),
         comparability=EvidenceComparability(row[7]),
-        rationale=row[8],
-        supporting_excerpt=row[9],
-        created_at=row[10],
+        reported_exposure=row[8],
+        reported_outcome=row[9],
+        exposure_match=ExposureMatch(row[10]),
+        outcome_match=OutcomeMatch(row[11]),
+        question_relationship=QuestionRelationship(row[12]),
+        mechanistic_pathway=row[13],
+        rationale=row[14],
+        supporting_excerpt=row[15],
+        created_at=row[16],
     )
 
 
@@ -431,3 +498,18 @@ def _json_dumps(value: Any) -> str:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _ensure_column(
+    connection: sqlite3.Connection,
+    table_name: str,
+    column_name: str,
+    column_definition: str,
+) -> None:
+    columns = {
+        str(row[1]) for row in connection.execute(f"PRAGMA table_info({table_name})")
+    }
+    if column_name not in columns:
+        connection.execute(
+            f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_definition}"
+        )

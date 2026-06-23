@@ -13,8 +13,11 @@ from mr_evidence_context import (
     EvidenceContextCheckStatus,
     EvidenceRelevance,
     EvidenceType,
+    ExposureMatch,
     MREvidenceContextCheck,
     MREvidenceContextItem,
+    OutcomeMatch,
+    QuestionRelationship,
     ReportedResult,
     StudyDirection,
     create_evidence_context_check,
@@ -67,6 +70,7 @@ def test_schema_has_erd_tables_foreign_keys_indexes_and_unique_constraint():
     assert "idx_evidence_context_checks_status" in check_indexes
     assert "idx_evidence_context_items_check_id" in item_indexes
     assert "idx_evidence_context_items_literature_id" in item_indexes
+    assert "idx_evidence_context_items_question_relationship" in item_indexes
     assert any(row[2] for row in connection.execute(
         "PRAGMA index_list(mr_evidence_context_items)"
     ).fetchall())
@@ -110,6 +114,11 @@ def test_check_detail_contains_multiple_literature_items_and_updates():
         reported_result=ReportedResult.POSITIVE_ASSOCIATION,
         relevance=EvidenceRelevance.RELEVANT,
         comparability=EvidenceComparability.COMPARABLE,
+        reported_exposure="Body mass index",
+        reported_outcome="Serum urate",
+        exposure_match=ExposureMatch.EXACT,
+        outcome_match=OutcomeMatch.EQUIVALENT,
+        question_relationship=QuestionRelationship.DIRECT,
         rationale="Directly evaluates the same traits.",
     )
     second_item = MREvidenceContextItem(
@@ -126,6 +135,7 @@ def test_check_detail_contains_multiple_literature_items_and_updates():
     check.status = EvidenceContextCheckStatus.COMPLETED
     check.prior_mr_status = EvidenceComparisonStatus.MIXED
     check.queries = [{"family": "prior_mr", "query": "urate AND MR"}]
+    check.synthesis = {"research_progress_summary": "One direct MR was found."}
     update_evidence_context_check(connection, check)
 
     detail = load_evidence_context_detail(connection, check.id)
@@ -135,9 +145,14 @@ def test_check_detail_contains_multiple_literature_items_and_updates():
     assert detail.check.prior_mr_status is EvidenceComparisonStatus.MIXED
     assert detail.check.finished_at is not None
     assert detail.check.queries[0]["family"] == "prior_mr"
+    assert detail.check.synthesis["research_progress_summary"] == (
+        "One direct MR was found."
+    )
     assert len(detail.items) == 2
     assert loaded_item is not None
     assert loaded_item.reported_result is ReportedResult.MIXED
+    assert loaded_item.reported_exposure == "Body mass index"
+    assert loaded_item.question_relationship is QuestionRelationship.DIRECT
     assert loaded_item.rationale == "Results differ across endpoints."
     assert delete_evidence_context_item(connection, second_item.id) is True
     assert delete_evidence_context_item(connection, second_item.id) is False
@@ -229,6 +244,65 @@ def test_deleting_check_or_mr_run_cascades_to_context_rows():
     assert connection.execute(
         "SELECT COUNT(*) FROM mr_evidence_context_items"
     ).fetchone()[0] == 0
+
+
+def test_schema_upgrade_adds_fact_extraction_columns_to_existing_tables():
+    connection = sqlite3.connect(":memory:")
+    connection.executescript(
+        """
+        CREATE TABLE mr_evidence_context_checks (
+            id INTEGER PRIMARY KEY,
+            mr_run_id INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            prior_mr_status TEXT,
+            rct_status TEXT,
+            source_observation_alignment TEXT,
+            interpretation_category TEXT,
+            interpretation_summary TEXT,
+            query_json TEXT NOT NULL,
+            config_json TEXT NOT NULL,
+            failure_message TEXT,
+            started_at TEXT NOT NULL,
+            finished_at TEXT
+        );
+        CREATE TABLE mr_evidence_context_items (
+            id INTEGER PRIMARY KEY,
+            check_id INTEGER NOT NULL,
+            literature_id INTEGER NOT NULL,
+            evidence_type TEXT NOT NULL,
+            study_direction TEXT NOT NULL,
+            reported_result TEXT NOT NULL,
+            relevance TEXT NOT NULL,
+            comparability TEXT NOT NULL,
+            rationale TEXT,
+            supporting_excerpt TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE (check_id, literature_id)
+        );
+        """
+    )
+
+    initialize_evidence_context_schema(connection)
+
+    check_columns = {
+        row[1] for row in connection.execute(
+            "PRAGMA table_info(mr_evidence_context_checks)"
+        )
+    }
+    item_columns = {
+        row[1] for row in connection.execute(
+            "PRAGMA table_info(mr_evidence_context_items)"
+        )
+    }
+    assert "synthesis_json" in check_columns
+    assert {
+        "reported_exposure",
+        "reported_outcome",
+        "exposure_match",
+        "outcome_match",
+        "question_relationship",
+        "mechanistic_pathway",
+    } <= item_columns
 
 
 def _database(

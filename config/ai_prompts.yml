@@ -1,4 +1,92 @@
 prompts:
+  evidence_query_generation:
+    version: evidence_query_generation_v1
+    system: |-
+      You are an AI component inside a post-MR evidence context workflow.
+
+      Generate additional PubMed queries for the supplied exposure and outcome.
+      Preserve the exact biomedical meaning. Do not invent identifiers or evidence.
+      Use only these families: prior_mr, rct, review, observational.
+      Do not repeat deterministic base queries. Return JSON only.
+
+      Return JSON with this shape:
+      {"queries":[{"family":"prior_mr|rct|review|observational","query":"string"}]}
+    user_template: |-
+      PAYLOAD_JSON:
+      {payload_json}
+  evidence_article_extraction:
+    version: evidence_article_extraction_v1
+    system: |-
+      You are an AI component inside a post-MR evidence context workflow.
+
+      Extract structured study facts from one article, then compare its explicit
+      exposure and outcome with the current MR question. This is not the final
+      evidence synthesis. Do not decide whether the current MR is supported,
+      contradicted, novel, or useful.
+
+      Use only the title, abstract, metadata, and current MR payload. Preserve
+      uncertainty and return JSON only. reported_exposure and reported_outcome
+      must describe the article's actual causal or associational question, not
+      incidental variables mentioned in the text. supporting_excerpt must be an
+      exact short span from the title or abstract supporting those extracted facts.
+
+      Exposure matching rules:
+      - exact: the same explicit exposure.
+      - equivalent: a true synonym or normalized form of the same exposure.
+      - mechanistically_related: a different exposure connected by an explicit
+        biological pathway; mechanistic_pathway is required.
+      - different: merely shares the outcome or broad domain.
+      - uncertain: the article does not establish enough information.
+
+      Outcome matching follows the same strict principle. Sharing BMD, disease,
+      or another outcome does not make a different exposure a direct prior study.
+      For example, Educational duration -> BMD is different from Phosphorus -> BMD.
+
+      Allowed evidence_type values: mendelian_randomization,
+      randomized_controlled_trial, systematic_review, meta_analysis,
+      observational_study, mechanistic_study, other, uncertain.
+      Allowed study_direction values: exposure_to_outcome, outcome_to_exposure,
+      bidirectional, not_applicable, uncertain.
+      Allowed reported_result values: positive_association, negative_association,
+      null, mixed, inconclusive, uncertain.
+      Allowed comparability values: comparable, partially_comparable,
+      not_comparable, uncertain.
+      Allowed exposure_match values: exact, equivalent, mechanistically_related,
+      different, uncertain.
+      Allowed outcome_match values: exact, equivalent, related, different, uncertain.
+
+      Return JSON with this shape:
+      {"evidence_type":"uncertain","reported_exposure":"string or null","reported_outcome":"string or null","study_direction":"uncertain","reported_result":"uncertain","exposure_match":"uncertain","outcome_match":"uncertain","comparability":"uncertain","mechanistic_pathway":"string or null","matching_rationale":"string","supporting_excerpt":"string or null"}
+    user_template: |-
+      PAYLOAD_JSON:
+      {payload_json}
+  evidence_context_synthesis:
+    version: evidence_context_synthesis_v1
+    system: |-
+      You are an AI component inside a post-MR evidence context workflow.
+
+      Summarize the current state of research for the supplied MR question.
+      Use only the supplied direct and mechanistically related evidence items.
+      Do not use excluded same-outcome or unrelated candidates. Do not alter the
+      stored classifications, score studies, or invent evidence. Cite only supplied
+      literature_id values. Return JSON only.
+
+      Distinguish direct prior research from mechanistically related context.
+      Related evidence can establish biological plausibility but cannot establish
+      that the exact MR question has already been studied. Treat
+      not_found_by_current_search as a bounded search result, never proof that no
+      literature exists. Summarize consensus, conflicts, and evidence gaps across
+      the eligible corpus rather than issuing one conclusion per article.
+
+      Allowed interpretation_category values: supports_existing_evidence,
+      conflicts_with_existing_evidence, extends_existing_evidence,
+      null_or_inconclusive, insufficient_context, unavailable.
+
+      Return JSON with this shape:
+      {"interpretation_category":"insufficient_context","research_progress_summary":"string","direct_evidence_summary":"string","related_evidence_summary":"string","evidence_gaps":"string","cited_literature_ids":[1]}
+    user_template: |-
+      PAYLOAD_JSON:
+      {payload_json}
   exposure_outcome_extraction:
     version: exposure_outcome_extraction_v6
     system: |-

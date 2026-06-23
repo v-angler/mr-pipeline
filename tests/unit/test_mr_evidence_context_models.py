@@ -6,8 +6,11 @@ from mr_evidence_context import (
     EvidenceContextCheckStatus,
     EvidenceRelevance,
     EvidenceType,
+    ExposureMatch,
     MREvidenceContextCheck,
     MREvidenceContextItem,
+    OutcomeMatch,
+    QuestionRelationship,
     ReportedResult,
     StudyDirection,
 )
@@ -19,6 +22,7 @@ def test_evidence_context_check_defaults_are_ready_for_persistence():
     assert check.status == EvidenceContextCheckStatus.CREATED
     assert check.queries == []
     assert check.config == {}
+    assert check.synthesis == {}
     assert check.prior_mr_status is None
     assert check.rct_status is None
 
@@ -31,6 +35,9 @@ def test_evidence_context_item_defaults_preserve_uncertainty():
     assert item.reported_result == ReportedResult.UNCERTAIN
     assert item.relevance == EvidenceRelevance.UNCERTAIN
     assert item.comparability == EvidenceComparability.UNCERTAIN
+    assert item.exposure_match == ExposureMatch.UNCERTAIN
+    assert item.outcome_match == OutcomeMatch.UNCERTAIN
+    assert item.question_relationship == QuestionRelationship.UNCERTAIN
 
 
 def test_string_enums_serialize_to_stable_database_values():
