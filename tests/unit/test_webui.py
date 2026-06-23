@@ -23,7 +23,34 @@ from exposure_outcome.models import (
     TextUnit,
 )
 from lit_mining.models import LiteratureRecord, LiteratureSection
-from mr_analysis import GWASDataset, initialize_mr_schema, upsert_gwas_dataset
+from mr_analysis import (
+    GWASDataset,
+    MRResult,
+    create_mr_run,
+    finish_mr_run,
+    initialize_mr_schema,
+    store_mr_results,
+    upsert_gwas_dataset,
+)
+from mr_evidence_context import (
+    EvidenceComparability,
+    EvidenceComparisonStatus,
+    EvidenceContextCheckStatus,
+    EvidenceRelevance,
+    EvidenceType,
+    ExposureMatch,
+    InterpretationCategory,
+    MREvidenceContextCheck,
+    MREvidenceContextItem,
+    OutcomeMatch,
+    QuestionRelationship,
+    ReportedResult,
+    SourceObservationAlignment,
+    StudyDirection,
+    create_evidence_context_check,
+    create_evidence_context_item,
+    initialize_evidence_context_schema,
+)
 from storage.literature import initialize_literature_schema, upsert_literature_record
 import webui.services as webui_services
 from webui.app import create_app
@@ -39,6 +66,7 @@ def test_webui_app_registers_expected_routes(tmp_path):
     assert "/" in route_paths
     assert "/normalization" in route_paths
     assert "/database" in route_paths
+    assert "/mr-runs/{run_id}/evidence-context" in route_paths
     assert app.state.project_root == tmp_path
 
 
@@ -89,6 +117,70 @@ def test_webui_primary_pages_render(tmp_path):
                 assert response.status_code == 200
 
     asyncio.run(request_pages())
+
+
+def test_mr_run_detail_shows_evidence_context_history_and_items(tmp_path):
+    run_id = _write_evidence_context_database(tmp_path)
+    detail = webui_services.mr_run_detail(tmp_path, run_id)
+
+    assert detail is not None
+    assert detail["evidence_context_checks"][0]["status"] == "completed"
+    assert detail["evidence_context"]["items"][0]["pmid"] == "9001"
+    assert len(detail["evidence_context"]["direct_items"]) == 1
+
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get(f"/mr-runs/{run_id}")
+            assert response.status_code == 200
+            assert "Check Evidence Context" in response.text
+            assert f'action="/mr-runs/{run_id}/evidence-context"' in response.text
+            assert "Checking PubMed evidence context..." in response.text
+            assert "mendelian_randomization" in response.text
+            assert "consistent" in response.text
+            assert "Prior MR evidence" in response.text
+            assert "Current research progress" in response.text
+            assert "Body mass index → Serum urate" in response.text
+            assert "/literature/1" in response.text
+            assert 'button.textContent = button.dataset.runningText' in response.text
+
+    asyncio.run(request_page())
+
+
+def test_mr_evidence_context_post_redirects_to_run_detail(tmp_path, monkeypatch):
+    _write_config(tmp_path)
+    monkeypatch.setattr(
+        webui_services,
+        "run_mr_evidence_context",
+        lambda project_root, run_id: {
+            "check_id": 12,
+            "status": "completed",
+            "item_count": 3,
+        },
+    )
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def submit():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.post(
+                "/mr-runs/7/evidence-context",
+                follow_redirects=False,
+            )
+            assert response.status_code == 303
+            assert response.headers["location"].startswith("/mr-runs/7?message=")
+            assert (
+                "check+%2312+finished+with+status+completed+and+3+evidence+items"
+                in response.headers["location"]
+            )
+
+    asyncio.run(submit())
 
 
 def test_webui_extraction_page_offers_ai_method(tmp_path):
@@ -863,6 +955,7 @@ def test_webui_relation_based_mr_persists_and_renders_detail(tmp_path, monkeypat
             detail_response = await client.get(f"/mr-runs/{result['mr_run_id']}")
             assert detail_response.status_code == 200
             assert "MR Run" in detail_response.text
+            assert "Extraction confidence" in detail_response.text
             assert "ieu-a-1" in detail_response.text
             assert "ieu-b-5137" in detail_response.text
             assert f"/mr-analysis?relation_id={relation_id}" in detail_response.text
@@ -1046,6 +1139,91 @@ def _write_literature_database(project_root: Path) -> int:
     )
     connection.close()
     return literature_id
+
+
+def _write_evidence_context_database(project_root: Path) -> int:
+    database_path = _write_config(project_root)
+    database_path.parent.mkdir(parents=True)
+    connection = sqlite3.connect(database_path)
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_literature_schema(connection)
+    initialize_extraction_schema(connection)
+    initialize_mr_schema(connection)
+    initialize_evidence_context_schema(connection)
+    literature_id = upsert_literature_record(
+        connection,
+        LiteratureRecord(
+            pmid="9001",
+            pmcid=None,
+            doi=None,
+            title="Prior MR evidence",
+            available_text_level="abstract",
+            source_database="pubmed",
+            publication_year=2025,
+        ),
+    )
+    mr_run_id = create_mr_run(
+        connection,
+        config={
+            "input": {
+                "source_type": "manual",
+                "exposure": {"entity_text": "Body mass index"},
+                "outcome": {"entity_text": "Serum urate"},
+            }
+        },
+    )
+    store_mr_results(
+        connection,
+        [
+            MRResult(
+                mr_run_id=mr_run_id,
+                method_name="IVW",
+                estimate=0.2,
+                standard_error=0.05,
+                p_value=0.01,
+                snp_count=8,
+            )
+        ],
+    )
+    finish_mr_run(connection, mr_run_id, status="completed")
+    check = MREvidenceContextCheck(
+        mr_run_id=mr_run_id,
+        status=EvidenceContextCheckStatus.COMPLETED,
+        prior_mr_status=EvidenceComparisonStatus.CONSISTENT,
+        rct_status=EvidenceComparisonStatus.NOT_FOUND_BY_CURRENT_SEARCH,
+        source_observation_alignment=SourceObservationAlignment.UNAVAILABLE,
+        interpretation_category=InterpretationCategory.SUPPORTS_EXISTING_EVIDENCE,
+        interpretation_summary="The current MR agrees with prior MR evidence.",
+        synthesis={
+            "research_progress_summary": "Direct prior MR evidence supports the result.",
+            "direct_evidence_summary": "One direct MR was found.",
+            "related_evidence_summary": "No related evidence was required.",
+            "evidence_gaps": "Further replication is needed.",
+            "cited_literature_ids": [literature_id],
+        },
+    )
+    create_evidence_context_check(connection, check)
+    create_evidence_context_item(
+        connection,
+        MREvidenceContextItem(
+            check_id=check.id,
+            literature_id=literature_id,
+            evidence_type=EvidenceType.MENDELIAN_RANDOMIZATION,
+            study_direction=StudyDirection.EXPOSURE_TO_OUTCOME,
+            reported_result=ReportedResult.POSITIVE_ASSOCIATION,
+            relevance=EvidenceRelevance.RELEVANT,
+            comparability=EvidenceComparability.COMPARABLE,
+            reported_exposure="Body mass index",
+            reported_outcome="Serum urate",
+            exposure_match=ExposureMatch.EXACT,
+            outcome_match=OutcomeMatch.EXACT,
+            question_relationship=QuestionRelationship.DIRECT,
+            rationale="Same exposure and outcome.",
+            supporting_excerpt="Prior MR evidence",
+        ),
+    )
+    connection.close()
+    return mr_run_id
 
 
 def _write_relation_database(project_root: Path) -> int:

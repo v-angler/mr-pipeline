@@ -13,7 +13,7 @@ from typing import Any
 
 import yaml
 
-from ai import create_ai_client
+from ai import create_ai_client, load_ai_config
 from exposure_outcome import (
     extract_exposure_outcome_relations,
     normalize_extracted_entities,
@@ -25,6 +25,10 @@ from mr_analysis import (
     TraitMatchTarget,
     initialize_mr_schema,
     run_mr_analysis,
+)
+from mr_evidence_context import (
+    initialize_evidence_context_schema,
+    run_evidence_context_check,
 )
 from pipeline_config import load_config
 from storage.database import connect_database
@@ -902,6 +906,10 @@ def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
             """,
             (run_id,),
         )
+        evidence_context_checks, evidence_context = _evidence_context_detail(
+            connection,
+            run_id,
+        )
 
         harmonized = [_row_dict(row) for row in harmonized_snps]
         removed = [
@@ -924,9 +932,39 @@ def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
             "removed_harmonized_count": len(removed),
             "removed_reasons": _removed_reason_counts_from_rows(removed),
             "results": [_mr_result_detail(row) for row in results],
+            "evidence_context_checks": evidence_context_checks,
+            "evidence_context": evidence_context,
         }
     finally:
         connection.close()
+
+
+def run_mr_evidence_context(project_root: Path, run_id: int) -> dict[str, Any]:
+    """Run one persisted evidence-context check from the MR detail page."""
+    config = load_runtime_config(project_root)
+    ai_config = load_ai_config(config)
+    ai_client = (
+        create_ai_client(ai_config)
+        if ai_config.enabled and ai_config.api_key is not None
+        else None
+    )
+    with _write_connection(project_root) as connection:
+        initialize_literature_schema(connection)
+        initialize_extraction_schema(connection)
+        initialize_mr_schema(connection)
+        initialize_evidence_context_schema(connection)
+        detail = run_evidence_context_check(
+            connection,
+            mr_run_id=run_id,
+            config=config,
+            ai_client=ai_client,
+            project_root=project_root,
+        )
+    return {
+        "check_id": detail.check.id,
+        "status": detail.check.status.value,
+        "item_count": len(detail.items),
+    }
 
 
 def normalization_page_data(
@@ -1141,6 +1179,101 @@ def _mr_result_detail(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _evidence_context_detail(
+    connection: sqlite3.Connection,
+    run_id: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    if not _table_exists(connection, "mr_evidence_context_checks"):
+        return [], None
+    check_columns = _table_columns(connection, "mr_evidence_context_checks")
+    synthesis_select = (
+        "synthesis_json"
+        if "synthesis_json" in check_columns
+        else "'{}' AS synthesis_json"
+    )
+    checks = _safe_fetchall(
+        connection,
+        f"""
+        SELECT
+            id, mr_run_id, status, prior_mr_status, rct_status,
+            source_observation_alignment, interpretation_category,
+            interpretation_summary, {synthesis_select}, query_json, config_json,
+            failure_message, started_at, finished_at
+        FROM mr_evidence_context_checks
+        WHERE mr_run_id = ?
+        ORDER BY id DESC
+        """,
+        (run_id,),
+    )
+    check_values = []
+    for row in checks:
+        value = _row_dict(row)
+        value["synthesis"] = _json_loads_value(
+            value.pop("synthesis_json", None),
+            {},
+        )
+        value["queries"] = _json_loads_value(value.pop("query_json", None), [])
+        value["config"] = _json_loads_value(value.pop("config_json", None), {})
+        check_values.append(value)
+    if not check_values:
+        return [], None
+
+    latest = check_values[0]
+    item_columns = _table_columns(connection, "mr_evidence_context_items")
+
+    def item_column(name: str, fallback: str) -> str:
+        return name if name in item_columns else f"{fallback} AS {name}"
+
+    items = _safe_fetchall(
+        connection,
+        f"""
+        SELECT
+            item.id, item.literature_id, item.evidence_type,
+            item.study_direction, item.reported_result, item.relevance,
+            item.comparability,
+            {item_column('reported_exposure', 'NULL')},
+            {item_column('reported_outcome', 'NULL')},
+            {item_column('exposure_match', "'uncertain'")},
+            {item_column('outcome_match', "'uncertain'")},
+            {item_column('question_relationship', "'uncertain'")},
+            {item_column('mechanistic_pathway', 'NULL')},
+            item.rationale, item.supporting_excerpt, item.created_at,
+            literature.pmid, literature.title,
+            literature.journal, literature.publication_year
+        FROM mr_evidence_context_items AS item
+        JOIN literature_records AS literature ON literature.id = item.literature_id
+        WHERE item.check_id = ?
+        ORDER BY item.id
+        """,
+        (latest["id"],),
+    )
+    item_values = [_row_dict(row) for row in items]
+    direct_items = [
+        item for item in item_values if item["question_relationship"] == "direct"
+    ]
+    related_items = [
+        item
+        for item in item_values
+        if item["question_relationship"] == "mechanistically_related"
+    ]
+    other_items = [
+        item
+        for item in item_values
+        if item["question_relationship"] not in {"direct", "mechanistically_related"}
+    ]
+    cited_ids = set(latest["synthesis"].get("cited_literature_ids", []))
+    return check_values, {
+        "check": latest,
+        "items": item_values,
+        "direct_items": direct_items,
+        "related_items": related_items,
+        "other_items": other_items,
+        "cited_items": [
+            item for item in item_values if item["literature_id"] in cited_ids
+        ],
+    }
+
+
 def _json_loads_mapping(value: str | None) -> dict[str, Any]:
     if not value:
         return {}
@@ -1149,6 +1282,15 @@ def _json_loads_mapping(value: str | None) -> dict[str, Any]:
     except json.JSONDecodeError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def _json_loads_value(value: str | None, default: Any) -> Any:
+    if not value:
+        return default
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        return default
 
 
 def _removed_reason_counts_from_rows(removed_snps: list[dict[str, Any]]) -> dict[str, int]:
@@ -1234,6 +1376,13 @@ def _table_exists(connection: sqlite3.Connection, table_name: str) -> bool:
         (table_name,),
     ).fetchone()
     return row is not None
+
+
+def _table_columns(connection: sqlite3.Connection, table_name: str) -> set[str]:
+    return {
+        str(row["name"])
+        for row in connection.execute(f"PRAGMA table_info({table_name})").fetchall()
+    }
 
 
 def _table_count(connection: sqlite3.Connection, table_name: str) -> int:

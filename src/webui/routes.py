@@ -383,7 +383,12 @@ async def mr_analysis_submit(
 
 
 @router.get("/mr-runs/{run_id}", response_class=HTMLResponse)
-async def mr_run_detail(request: Request, run_id: int) -> HTMLResponse:
+async def mr_run_detail(
+    request: Request,
+    run_id: int,
+    message: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
     """Render one persisted MR run."""
     detail = services.mr_run_detail(_project_root(request), run_id)
     return _render(
@@ -392,8 +397,29 @@ async def mr_run_detail(request: Request, run_id: int) -> HTMLResponse:
         {
             "detail": detail,
             "run_id": run_id,
+            "message": message,
+            "error": error,
         },
     )
+
+
+@router.post("/mr-runs/{run_id}/evidence-context")
+async def mr_evidence_context_submit(
+    request: Request,
+    run_id: int,
+) -> RedirectResponse:
+    """Run one evidence-context check and return to the MR detail page."""
+    try:
+        result = services.run_mr_evidence_context(_project_root(request), run_id)
+        return _redirect(
+            f"/mr-runs/{run_id}",
+            message=(
+                f"Evidence context check #{result['check_id']} finished with status "
+                f"{result['status']} and {result['item_count']} evidence items."
+            ),
+        )
+    except Exception as error:
+        return _redirect(f"/mr-runs/{run_id}", error=str(error))
 
 
 @router.get("/runs", response_class=HTMLResponse)

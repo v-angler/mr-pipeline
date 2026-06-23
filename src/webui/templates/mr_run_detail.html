@@ -19,8 +19,19 @@
         {% if run.started_at %} · started {{ run.started_at }}{% endif %}
       </p>
     </div>
-    <span class="status-pill compact">{{ run.status }}</span>
+    <div class="heading-actions">
+      {% if run.status == "completed" %}
+        <form id="evidence-context-form" method="post" action="/mr-runs/{{ run.id }}/evidence-context">
+          <button id="evidence-context-submit" type="submit" data-running-text="Running...">Check Evidence Context</button>
+        </form>
+      {% endif %}
+      <span class="status-pill compact">{{ run.status }}</span>
+    </div>
   </section>
+
+  <div id="evidence-context-running" class="notice running" role="status" aria-live="polite" hidden>
+    Checking PubMed evidence context...
+  </div>
 
   {% if run.failure_reason %}
     <div class="notice error">
@@ -55,7 +66,7 @@
             <p>{{ detail.relation.effect_sign or "NA" }}</p>
           </div>
           <div>
-            <div class="label">Confidence</div>
+            <div class="label">Extraction confidence</div>
             <p>{{ "%.2f"|format(detail.relation.confidence) }}</p>
           </div>
         </div>
@@ -171,6 +182,138 @@
   </section>
 
   <section>
+    <div class="section-title"><h2>Evidence Context</h2></div>
+    {% if detail.evidence_context_checks %}
+      <table class="compact-table">
+        <thead>
+          <tr>
+            <th>Check</th>
+            <th>Status</th>
+            <th>Prior MR</th>
+            <th>RCT</th>
+            <th>Source alignment</th>
+            <th>Interpretation</th>
+            <th>Finished</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for check in detail.evidence_context_checks %}
+            <tr>
+              <td>#{{ check.id }}</td>
+              <td>{{ check.status }}</td>
+              <td>{{ check.prior_mr_status or "pending" }}</td>
+              <td>{{ check.rct_status or "pending" }}</td>
+              <td>{{ check.source_observation_alignment or "pending" }}</td>
+              <td>{{ check.interpretation_category or "pending" }}</td>
+              <td>{{ check.finished_at or "running" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      {% set context = detail.evidence_context %}
+      {% set synthesis = context.check.synthesis %}
+      {% if context.check.failure_message %}
+        <div class="notice error">{{ context.check.failure_message }}</div>
+      {% endif %}
+      {% if synthesis.research_progress_summary or context.check.interpretation_summary %}
+        <article class="record-block">
+          <div class="label">Current research progress</div>
+          <p>{{ synthesis.research_progress_summary or context.check.interpretation_summary }}</p>
+          {% if synthesis.direct_evidence_summary %}
+            <div class="label">Direct evidence</div>
+            <p>{{ synthesis.direct_evidence_summary }}</p>
+          {% endif %}
+          {% if synthesis.related_evidence_summary %}
+            <div class="label">Mechanistically related evidence</div>
+            <p>{{ synthesis.related_evidence_summary }}</p>
+          {% endif %}
+          {% if synthesis.evidence_gaps %}
+            <div class="label">Evidence gaps</div>
+            <p>{{ synthesis.evidence_gaps }}</p>
+          {% endif %}
+          {% if context.cited_items %}
+            <div class="label">Cited evidence</div>
+            <p>
+              {% for item in context.cited_items %}
+                <a href="/literature/{{ item.literature_id }}">{% if item.pmid %}PMID {{ item.pmid }}{% else %}Literature #{{ item.literature_id }}{% endif %}</a>{% if not loop.last %}, {% endif %}
+              {% endfor %}
+            </p>
+          {% endif %}
+        </article>
+      {% endif %}
+
+      <div class="metrics-grid compact-grid">
+        <div class="metric"><span>Direct evidence</span><strong>{{ context.direct_items|length }}</strong></div>
+        <div class="metric"><span>Mechanistically related</span><strong>{{ context.related_items|length }}</strong></div>
+        <div class="metric"><span>Excluded or uncertain</span><strong>{{ context.other_items|length }}</strong></div>
+      </div>
+
+      {% for label, evidence_items in [("Direct evidence", context.direct_items), ("Mechanistically related evidence", context.related_items)] %}
+        {% if evidence_items %}
+          <div class="section-title"><h3>{{ label }}</h3></div>
+          <table>
+            <thead>
+              <tr>
+                <th>Article</th>
+                <th>Extracted study question</th>
+                <th>Design and result</th>
+                <th>Question match</th>
+                <th>Extraction basis</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for item in evidence_items %}
+                <tr>
+                  <td>
+                    <a href="/literature/{{ item.literature_id }}">{{ item.title }}</a>
+                    <div class="meta">{% if item.pmid %}PMID {{ item.pmid }}{% endif %}{% if item.publication_year %} · {{ item.publication_year }}{% endif %}</div>
+                  </td>
+                  <td>{{ item.reported_exposure or "uncertain" }} → {{ item.reported_outcome or "uncertain" }}</td>
+                  <td>{{ item.evidence_type }} · {{ item.reported_result }}</td>
+                  <td>
+                    {{ item.question_relationship }}
+                    <div class="meta">exposure {{ item.exposure_match }} · outcome {{ item.outcome_match }}</div>
+                  </td>
+                  <td>
+                    {% if item.mechanistic_pathway %}<div>{{ item.mechanistic_pathway }}</div>{% endif %}
+                    {{ item.rationale or "" }}
+                    {% if item.supporting_excerpt %}<div class="meta">{{ item.supporting_excerpt }}</div>{% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% endif %}
+      {% endfor %}
+
+      {% if context.other_items %}
+        <details class="advanced-options">
+          <summary>Excluded and uncertain candidates ({{ context.other_items|length }})</summary>
+          <div class="advanced-options-body">
+            <table class="compact-table">
+              <thead><tr><th>Article</th><th>Extracted question</th><th>Reason</th></tr></thead>
+              <tbody>
+                {% for item in context.other_items %}
+                  <tr>
+                    <td><a href="/literature/{{ item.literature_id }}">{{ item.title }}</a></td>
+                    <td>{{ item.reported_exposure or "uncertain" }} → {{ item.reported_outcome or "uncertain" }}</td>
+                    <td>{{ item.question_relationship }}{% if item.rationale %}: {{ item.rationale }}{% endif %}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {% elif not context["items"] %}
+        <p class="empty">The latest check has no stored evidence items.</p>
+      {% endif %}
+    {% else %}
+      <p class="empty">No evidence context checks have been run for this MR result.</p>
+    {% endif %}
+  </section>
+
+  <section>
     <div class="section-title"><h2>Harmonization</h2></div>
     <div class="metrics-grid compact-grid">
       <div class="metric retained-snp-summary"><span>Retained SNPs</span><strong>{{ detail.retained_harmonized_count }}</strong></div>
@@ -267,4 +410,19 @@
     {% endif %}
   </section>
 {% endif %}
+<script>
+  (function () {
+    var form = document.getElementById("evidence-context-form");
+    if (!form) return;
+    form.addEventListener("submit", function () {
+      var notice = document.getElementById("evidence-context-running");
+      var button = document.getElementById("evidence-context-submit");
+      if (notice) notice.hidden = false;
+      if (button) {
+        button.disabled = true;
+        button.textContent = button.dataset.runningText || "Running...";
+      }
+    });
+  })();
+</script>
 {% endblock %}

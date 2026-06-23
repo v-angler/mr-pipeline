@@ -47,6 +47,8 @@ The pipeline consists of seven main stages:
 ### Stage 4: MR Evidence Context Classification
 - Identify whether completed MR results are already covered by prior MR studies, RCTs, systematic reviews, or meta-analyses
 - Classify agreement or disagreement between the current MR result, the source observational claim, and existing biomedical evidence
+- Run and inspect single-result evidence checks from the persisted MR run detail page
+- Extract study facts per article, then synthesize research progress from direct and mechanistically related evidence only
 
 ### Stage 5: Generate Automated Reports
 - Automatically generate comprehensive reports including:
