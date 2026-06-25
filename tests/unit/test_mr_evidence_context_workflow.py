@@ -126,7 +126,7 @@ def test_single_run_workflow_retrieves_classifies_and_aggregates_evidence():
     ]
 
 
-def test_workflow_without_ai_preserves_uncertainty_instead_of_claiming_not_found():
+def test_workflow_without_ai_does_not_claim_prior_evidence_without_direct_match():
     connection, mr_run_id = _completed_mr_database(with_result=True)
 
     detail = run_evidence_context_check(
@@ -137,8 +137,11 @@ def test_workflow_without_ai_preserves_uncertainty_instead_of_claiming_not_found
     )
 
     assert detail.check.status is EvidenceContextCheckStatus.COMPLETED
-    assert detail.check.prior_mr_status is EvidenceComparisonStatus.UNCERTAIN
-    assert detail.check.rct_status is EvidenceComparisonStatus.UNCERTAIN
+    assert (
+        detail.check.prior_mr_status
+        is EvidenceComparisonStatus.NOT_FOUND_BY_CURRENT_SEARCH
+    )
+    assert detail.check.rct_status is EvidenceComparisonStatus.NOT_FOUND_BY_CURRENT_SEARCH
     assert detail.check.interpretation_category is InterpretationCategory.UNAVAILABLE
     assert len(detail.items) == 2
 
@@ -292,6 +295,75 @@ def test_mechanistic_exposure_is_related_context_not_direct_prior_mr():
         outcome_match=OutcomeMatch.EXACT,
         question_relationship=QuestionRelationship.MECHANISTICALLY_RELATED,
         relevance=EvidenceRelevance.RELEVANT,
+    )
+
+    assert evidence_workflow._aggregate_comparison(
+        context,
+        [item],
+        {EvidenceType.MENDELIAN_RANDOMIZATION},
+    ) is EvidenceComparisonStatus.NOT_FOUND_BY_CURRENT_SEARCH
+
+
+def test_mechanistic_pathway_can_upgrade_different_exposure_match():
+    context = _test_context(exposure="Phosphorus", outcome="Bone mineral density")
+    article = evidence_workflow._RetrievedArticle(
+        _article(
+            "32984251",
+            "FGF23 and bone mineral density",
+            "FGF23 regulates phosphorus metabolism and was associated with BMD.",
+        ),
+        {"prior_mr"},
+    )
+    ai_client = FakeQueuedAIClient(
+        [
+            {
+                "evidence_type": "mendelian_randomization",
+                "reported_exposure": "FGF23",
+                "reported_outcome": "BMD",
+                "study_direction": "exposure_to_outcome",
+                "reported_result": "negative_association",
+                "exposure_match": "different",
+                "outcome_match": "related",
+                "comparability": "partially_comparable",
+                "mechanistic_pathway": "FGF23 regulates phosphorus metabolism.",
+                "matching_rationale": "FGF23 is in the phosphate homeostasis pathway.",
+                "supporting_excerpt": "FGF23 regulates phosphorus metabolism",
+            }
+        ]
+    )
+
+    item = evidence_workflow._classify_article(
+        check_id=1,
+        literature_id=1,
+        article=article,
+        context=context,
+        config=_config(),
+        ai_client=ai_client,
+    )
+
+    assert item.exposure_match is ExposureMatch.MECHANISTICALLY_RELATED
+    assert item.outcome_match is OutcomeMatch.RELATED
+    assert item.question_relationship is QuestionRelationship.MECHANISTICALLY_RELATED
+    assert item.relevance is EvidenceRelevance.RELEVANT
+    assert evidence_workflow._aggregate_comparison(
+        context,
+        [item],
+        {EvidenceType.MENDELIAN_RANDOMIZATION},
+    ) is EvidenceComparisonStatus.NOT_FOUND_BY_CURRENT_SEARCH
+
+
+def test_uncertain_mr_candidate_does_not_upgrade_prior_mr_status():
+    context = _test_context(exposure="Phosphorus", outcome="Bone mineral density")
+    item = MREvidenceContextItem(
+        check_id=1,
+        literature_id=3,
+        evidence_type=EvidenceType.MENDELIAN_RANDOMIZATION,
+        reported_exposure=None,
+        reported_outcome=None,
+        exposure_match=ExposureMatch.UNCERTAIN,
+        outcome_match=OutcomeMatch.UNCERTAIN,
+        question_relationship=QuestionRelationship.UNCERTAIN,
+        relevance=EvidenceRelevance.UNCERTAIN,
     )
 
     assert evidence_workflow._aggregate_comparison(

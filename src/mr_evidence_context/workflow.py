@@ -575,11 +575,6 @@ def _aggregate_comparison(
         if item.question_relationship is QuestionRelationship.DIRECT
     ]
     if not matching:
-        if any(
-            item.question_relationship is QuestionRelationship.UNCERTAIN
-            for item in candidates
-        ):
-            return EvidenceComparisonStatus.UNCERTAIN
         return EvidenceComparisonStatus.NOT_FOUND_BY_CURRENT_SEARCH
     comparable = [
         item
@@ -640,6 +635,12 @@ def _validated_exposure_match(
         return match if _matches_target_term(reported_exposure, target_terms) else ExposureMatch.DIFFERENT
     if match is ExposureMatch.MECHANISTICALLY_RELATED and not mechanistic_pathway:
         return ExposureMatch.UNCERTAIN
+    if (
+        match in {ExposureMatch.DIFFERENT, ExposureMatch.UNCERTAIN}
+        and mechanistic_pathway
+        and _matches_target_term(mechanistic_pathway, target_terms)
+    ):
+        return ExposureMatch.MECHANISTICALLY_RELATED
     return match
 
 
@@ -688,16 +689,20 @@ def _question_relationship(
 ) -> QuestionRelationship:
     if outcome_match is OutcomeMatch.DIFFERENT:
         return QuestionRelationship.UNRELATED
-    if outcome_match is OutcomeMatch.RELATED:
-        return QuestionRelationship.RELATED_OUTCOME
     if outcome_match is OutcomeMatch.UNCERTAIN:
         return QuestionRelationship.UNCERTAIN
     if exposure_match in {ExposureMatch.EXACT, ExposureMatch.EQUIVALENT}:
-        return QuestionRelationship.DIRECT
+        if outcome_match in {OutcomeMatch.EXACT, OutcomeMatch.EQUIVALENT}:
+            return QuestionRelationship.DIRECT
+        if outcome_match is OutcomeMatch.RELATED:
+            return QuestionRelationship.RELATED_OUTCOME
     if exposure_match is ExposureMatch.MECHANISTICALLY_RELATED:
         return QuestionRelationship.MECHANISTICALLY_RELATED
     if exposure_match is ExposureMatch.DIFFERENT:
-        return QuestionRelationship.SAME_OUTCOME_ONLY
+        if outcome_match in {OutcomeMatch.EXACT, OutcomeMatch.EQUIVALENT}:
+            return QuestionRelationship.SAME_OUTCOME_ONLY
+        if outcome_match is OutcomeMatch.RELATED:
+            return QuestionRelationship.RELATED_OUTCOME
     return QuestionRelationship.UNCERTAIN
 
 
