@@ -28,6 +28,7 @@ from mr_analysis import (
     initialize_mr_schema,
     mark_stale_mr_runs_failed,
     run_mr_analysis,
+    summarize_mr_sensitivity,
 )
 from mr_evidence_context import (
     EvidenceContextCheckStatus,
@@ -971,6 +972,8 @@ def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
         removed = [
             row for row in harmonized if row.get("harmonization_status") != "retained"
         ]
+        result_details = [_mr_result_detail(row) for row in results]
+        sensitivity_summary = summarize_mr_sensitivity(result_details)
         return {
             "run": {
                 **_row_dict(run),
@@ -987,7 +990,8 @@ def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
             "retained_harmonized_count": len(harmonized) - len(removed),
             "removed_harmonized_count": len(removed),
             "removed_reasons": _removed_reason_counts_from_rows(removed),
-            "results": [_mr_result_detail(row) for row in results],
+            "results": result_details,
+            "sensitivity": _sensitivity_summary_detail(sensitivity_summary),
             "evidence_context_checks": evidence_context_checks,
             "evidence_context": evidence_context,
         }
@@ -1584,6 +1588,21 @@ def _mr_result_detail(row: sqlite3.Row) -> dict[str, Any]:
     return {
         **result,
         "diagnostics": _json_loads_mapping(result.pop("diagnostics_json", "")),
+    }
+
+
+def _sensitivity_summary_detail(summary) -> dict[str, Any]:
+    return {
+        "mr_signal": summary.mr_signal,
+        "method_consistency": summary.method_consistency,
+        "heterogeneity_status": summary.heterogeneity_status,
+        "pleiotropy_status": summary.pleiotropy_status,
+        "outlier_status": summary.outlier_status,
+        "steiger_direction": summary.steiger_direction,
+        "evidence_strength": summary.evidence_strength,
+        "interpretation": summary.interpretation,
+        "summary": summary.summary,
+        "diagnostics": summary.diagnostics,
     }
 
 

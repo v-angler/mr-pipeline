@@ -63,6 +63,7 @@ def run_ivw(
         _weight(snp) * (snp.outcome_beta - estimate * snp.exposure_beta) ** 2
         for snp in usable_snps
     )
+    q_df = max(len(usable_snps) - 1, 0)
     return MRResult(
         mr_run_id=mr_run_id,
         method_name="IVW",
@@ -70,7 +71,11 @@ def run_ivw(
         standard_error=standard_error,
         p_value=p_value,
         snp_count=len(usable_snps),
-        diagnostics={"q_statistic": q_statistic},
+        diagnostics={
+            "q_statistic": q_statistic,
+            "q_df": q_df,
+            "q_p_value": _chi_square_survival_p_value(q_statistic, q_df),
+        },
     )
 
 
@@ -187,3 +192,15 @@ def _normalize_method_name(method_name: str) -> str:
 
 def _two_sided_normal_p_value(z_score: float) -> float:
     return math.erfc(abs(z_score) / math.sqrt(2))
+
+
+def _chi_square_survival_p_value(statistic: float, df: int) -> float:
+    """Approximate chi-square upper-tail p-value with Wilson-Hilferty transform."""
+    if df <= 0:
+        return 1.0
+    if statistic <= 0:
+        return 1.0
+    z_score = ((statistic / df) ** (1 / 3) - (1 - 2 / (9 * df))) / math.sqrt(
+        2 / (9 * df)
+    )
+    return min(max(0.5 * math.erfc(z_score / math.sqrt(2)), 0.0), 1.0)

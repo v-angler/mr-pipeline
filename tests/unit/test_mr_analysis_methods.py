@@ -42,6 +42,22 @@ def test_run_ivw_filters_removed_snps():
 
     assert result.snp_count == 1
     assert result.estimate == pytest.approx(2.0)
+    assert result.diagnostics["q_df"] == 0
+    assert result.diagnostics["q_p_value"] == pytest.approx(1.0)
+
+
+def test_run_ivw_reports_heterogeneity_degrees_of_freedom_and_p_value():
+    result = run_ivw(
+        [
+            _snp("rs1", exposure_beta=0.1, outcome_beta=0.2),
+            _snp("rs2", exposure_beta=0.2, outcome_beta=0.1),
+            _snp("rs3", exposure_beta=0.3, outcome_beta=0.9),
+        ],
+        mr_run_id=1,
+    )
+
+    assert result.diagnostics["q_df"] == 2
+    assert 0 <= result.diagnostics["q_p_value"] <= 1
 
 
 def test_run_mr_methods_requires_minimum_usable_snps():

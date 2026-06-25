@@ -141,6 +141,8 @@ def test_mr_run_detail_shows_evidence_context_history_and_items(tmp_path):
             assert "Check Evidence Context" in response.text
             assert f'action="/mr-runs/{run_id}/evidence-context"' in response.text
             assert "Checking PubMed evidence context..." in response.text
+            assert "MR Sensitivity Summary" in response.text
+            assert "suggestive_but_unconfirmed" in response.text
             assert "mendelian_randomization" in response.text
             assert "consistent" in response.text
             assert "Prior MR evidence" in response.text

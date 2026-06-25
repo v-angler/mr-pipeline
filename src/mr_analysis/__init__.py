@@ -28,6 +28,7 @@ from .methods import (
     run_mr_methods,
     run_weighted_median,
 )
+from .sensitivity import MRSensitivitySummary, summarize_mr_sensitivity
 from .opengwas import (
     OpenGWASCache,
     OpenGWASClient,
@@ -86,6 +87,7 @@ __all__ = [
     "MRPreparationClient",
     "MRResult",
     "MRRun",
+    "MRSensitivitySummary",
     "MRWorkflowQuerySearch",
     "MRWorkflowResult",
     "MRWorkflowTraitMatch",
@@ -127,5 +129,6 @@ __all__ = [
     "store_mr_harmonized_snps",
     "store_mr_instruments",
     "store_mr_results",
+    "summarize_mr_sensitivity",
     "upsert_gwas_dataset",
 ]
