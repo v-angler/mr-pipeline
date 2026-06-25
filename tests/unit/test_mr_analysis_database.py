@@ -27,6 +27,7 @@ from mr_analysis import (
     finish_mr_run,
     initialize_mr_schema,
     load_mr_run,
+    mark_stale_mr_runs_failed,
     store_gwas_dataset_selection,
     store_mr_harmonized_snps,
     store_mr_instruments,
@@ -182,6 +183,38 @@ def test_mr_run_status_and_result_persistence():
     assert run.harmonized_snp_count == 1
     assert result_row[:5] == ("IVW", 2.0, 0.5, 0.01, 1)
     assert json.loads(result_row[5]) == {"q_p_value": 0.8}
+
+
+def test_mark_stale_mr_runs_failed_only_updates_old_non_terminal_runs():
+    connection = sqlite3.connect(":memory:")
+    initialize_mr_schema(connection)
+    old_run_id = create_mr_run(connection, config={}, status="running")
+    fresh_run_id = create_mr_run(connection, config={}, status="running")
+    completed_run_id = create_mr_run(connection, config={}, status="completed")
+    connection.execute(
+        "UPDATE mr_runs SET started_at = ? WHERE id = ?",
+        ("2026-01-01T00:00:00+00:00", old_run_id),
+    )
+    connection.execute(
+        "UPDATE mr_runs SET started_at = ?, finished_at = ? WHERE id = ?",
+        (
+            "2026-01-01T00:00:00+00:00",
+            "2026-01-01T00:01:00+00:00",
+            completed_run_id,
+        ),
+    )
+    connection.commit()
+
+    updated = mark_stale_mr_runs_failed(
+        connection,
+        started_before="2026-01-02T00:00:00+00:00",
+    )
+
+    assert updated == 1
+    assert load_mr_run(connection, old_run_id).status == "failed"
+    assert load_mr_run(connection, old_run_id).failure_reason == "stale_running"
+    assert load_mr_run(connection, fresh_run_id).status == "running"
+    assert load_mr_run(connection, completed_run_id).status == "completed"
 
 
 def test_mr_run_can_be_created_without_relation_id():

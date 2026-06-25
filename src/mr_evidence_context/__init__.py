@@ -11,6 +11,7 @@ from .database import (
     load_evidence_context_check,
     load_evidence_context_detail,
     load_evidence_context_item,
+    mark_stale_evidence_context_checks_failed,
     update_evidence_context_check,
     update_evidence_context_item,
 )
@@ -31,7 +32,7 @@ from .models import (
     SourceObservationAlignment,
     StudyDirection,
 )
-from .workflow import run_evidence_context_check
+from .workflow import run_evidence_context_check, run_existing_evidence_context_check
 
 __all__ = [
     "EvidenceComparability",
@@ -59,7 +60,9 @@ __all__ = [
     "load_evidence_context_check",
     "load_evidence_context_detail",
     "load_evidence_context_item",
+    "mark_stale_evidence_context_checks_failed",
     "update_evidence_context_check",
     "update_evidence_context_item",
     "run_evidence_context_check",
+    "run_existing_evidence_context_check",
 ]

@@ -16,7 +16,7 @@ from .database import (
     store_mr_results,
     upsert_gwas_dataset,
 )
-from .methods import MRMethodError, run_mr_methods
+from .methods import run_mr_methods
 from .models import (
     GWASSNPAssociation,
     MRGWASDatasetSelection,
@@ -693,7 +693,7 @@ def _run_mr_estimation_stage(
                 instrument_count=len(result.exposure_instruments),
                 harmonized_snp_count=retained_count,
             )
-    except (MRMethodError, ValueError) as error:
+    except Exception as error:
         _persist_preparation_outputs(result, connection)
         _mark_failed(
             result,

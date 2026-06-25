@@ -19,6 +19,7 @@ from .database import (
     create_evidence_context_check,
     create_evidence_context_item,
     initialize_evidence_context_schema,
+    load_evidence_context_check,
     load_evidence_context_detail,
     update_evidence_context_check,
 )
@@ -103,7 +104,72 @@ def run_evidence_context_check(
         config=copy.deepcopy(config.get("mr_evidence_context", {})),
     )
     create_evidence_context_check(connection, check)
+    return _execute_evidence_context_check(
+        connection,
+        check=check,
+        context=context,
+        config=config,
+        ai_client=ai_client,
+        literature_retriever=literature_retriever,
+        project_root=project_root,
+    )
 
+
+def run_existing_evidence_context_check(
+    connection: sqlite3.Connection,
+    *,
+    check_id: int,
+    config: dict[str, Any],
+    ai_client: EvidenceContextAIClient | None = None,
+    literature_retriever: LiteratureRetriever = retrieve_literature,
+    project_root: Path | None = None,
+) -> MREvidenceContextDetail:
+    """Complete a persisted evidence-context check."""
+    initialize_evidence_context_schema(connection)
+    check = load_evidence_context_check(connection, check_id)
+    if check is None:
+        raise ValueError(f"Evidence-context check {check_id} does not exist")
+
+    context = _load_mr_context(connection, check.mr_run_id, config)
+    if context is None:
+        raise ValueError(f"MR run {check.mr_run_id} does not exist")
+    if context.status != "completed":
+        raise ValueError(
+            f"MR run {check.mr_run_id} must be completed before checking evidence context"
+        )
+
+    check.status = EvidenceContextCheckStatus.RUNNING
+    check.failure_message = None
+    check.prior_mr_status = None
+    check.rct_status = None
+    check.source_observation_alignment = None
+    check.interpretation_category = None
+    check.interpretation_summary = None
+    check.synthesis = {}
+    check.queries = []
+    check.config = copy.deepcopy(config.get("mr_evidence_context", {}))
+    update_evidence_context_check(connection, check)
+    return _execute_evidence_context_check(
+        connection,
+        check=check,
+        context=context,
+        config=config,
+        ai_client=ai_client,
+        literature_retriever=literature_retriever,
+        project_root=project_root,
+    )
+
+
+def _execute_evidence_context_check(
+    connection: sqlite3.Connection,
+    *,
+    check: MREvidenceContextCheck,
+    context: _MRContext,
+    config: dict[str, Any],
+    ai_client: EvidenceContextAIClient | None,
+    literature_retriever: LiteratureRetriever,
+    project_root: Path | None,
+) -> MREvidenceContextDetail:
     try:
         if context.result_method is None:
             check.status = EvidenceContextCheckStatus.NOT_APPLICABLE_NO_MR_RESULT

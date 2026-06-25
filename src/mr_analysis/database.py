@@ -361,6 +361,36 @@ def finish_mr_run(
     connection.commit()
 
 
+def mark_stale_mr_runs_failed(
+    connection: sqlite3.Connection,
+    *,
+    started_before: str,
+    failure_reason: str = "stale_running",
+    failure_message: str = "MR run was still running after the stale-run cutoff.",
+) -> int:
+    """Mark old non-terminal MR runs as failed."""
+    cursor = connection.execute(
+        """
+        UPDATE mr_runs
+        SET status = 'failed',
+            failure_reason = ?,
+            failure_message = ?,
+            finished_at = ?
+        WHERE status IN ('created', 'running')
+          AND finished_at IS NULL
+          AND started_at < ?
+        """,
+        (
+            failure_reason,
+            failure_message,
+            _utc_now(),
+            started_before,
+        ),
+    )
+    connection.commit()
+    return int(cursor.rowcount)
+
+
 def store_gwas_dataset_selection(
     connection: sqlite3.Connection,
     selection: MRGWASDatasetSelection,

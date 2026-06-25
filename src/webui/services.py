@@ -6,8 +6,10 @@ import copy
 import json
 import os
 import sqlite3
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -24,11 +26,19 @@ from mr_analysis import (
     OpenGWASClient,
     TraitMatchTarget,
     initialize_mr_schema,
+    mark_stale_mr_runs_failed,
     run_mr_analysis,
 )
 from mr_evidence_context import (
+    EvidenceContextCheckStatus,
+    MREvidenceContextCheck,
+    create_evidence_context_check,
     initialize_evidence_context_schema,
+    load_evidence_context_check,
+    mark_stale_evidence_context_checks_failed,
     run_evidence_context_check,
+    run_existing_evidence_context_check,
+    update_evidence_context_check,
 )
 from pipeline_config import load_config
 from storage.database import connect_database
@@ -36,7 +46,10 @@ from storage.literature import initialize_literature_schema
 
 DEFAULT_DATASETTE_URL = "http://127.0.0.1:8001"
 DEFAULT_MR_BATCH_WORKERS = 4
+DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS = 2
+DEFAULT_STALE_RUNNING_HOURS = 6
 MAX_MR_BATCH_WORKERS = 32
+MAX_EVIDENCE_CONTEXT_BATCH_WORKERS = 8
 MR_DATASET_PAIR_STRATEGIES = {
     "ai_best_match",
     "top_ranked_pair",
@@ -47,6 +60,18 @@ MR_DATASET_PAIR_STRATEGY_OPTIONS = [
     ("ai_best_match", "AI best match"),
     ("top_ranked_pair", "Top ranked pair"),
 ]
+
+
+def start_background_task(function, *args, **kwargs) -> str:
+    """Run a best-effort local background task in a daemon thread."""
+    thread = threading.Thread(
+        target=function,
+        args=args,
+        kwargs=kwargs,
+        daemon=True,
+    )
+    thread.start()
+    return thread.name
 
 
 def load_runtime_config(project_root: Path) -> dict[str, Any]:
@@ -69,8 +94,39 @@ def database_info(project_root: Path) -> dict[str, Any]:
     }
 
 
+def cleanup_stale_running_records(
+    project_root: Path,
+    *,
+    stale_after_hours: int = DEFAULT_STALE_RUNNING_HOURS,
+) -> dict[str, int]:
+    """Mark old running workflow rows as failed."""
+    info = database_info(project_root)
+    if not info["database_exists"]:
+        return {"mr_runs": 0, "evidence_context_checks": 0}
+
+    cutoff = _stale_cutoff(stale_after_hours)
+    with _write_connection(project_root) as connection:
+        initialize_mr_schema(connection)
+        initialize_evidence_context_schema(connection)
+        mr_count = mark_stale_mr_runs_failed(
+            connection,
+            started_before=cutoff,
+            failure_message=(
+                "MR run was still running after the stale-run cutoff. "
+                "This usually means the worker stopped or an uncaught provider "
+                "error interrupted the run."
+            ),
+        )
+        check_count = mark_stale_evidence_context_checks_failed(
+            connection,
+            started_before=cutoff,
+        )
+    return {"mr_runs": mr_count, "evidence_context_checks": check_count}
+
+
 def dashboard_data(project_root: Path) -> dict[str, Any]:
     """Collect high-level project and database status for the dashboard."""
+    cleanup_stale_running_records(project_root)
     info = database_info(project_root)
     stats = {
         "literature_records": 0,
@@ -942,12 +998,7 @@ def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
 def run_mr_evidence_context(project_root: Path, run_id: int) -> dict[str, Any]:
     """Run one persisted evidence-context check from the MR detail page."""
     config = load_runtime_config(project_root)
-    ai_config = load_ai_config(config)
-    ai_client = (
-        create_ai_client(ai_config)
-        if ai_config.enabled and ai_config.api_key is not None
-        else None
-    )
+    ai_client = _evidence_context_ai_client(config)
     with _write_connection(project_root) as connection:
         initialize_literature_schema(connection)
         initialize_extraction_schema(connection)
@@ -965,6 +1016,305 @@ def run_mr_evidence_context(project_root: Path, run_id: int) -> dict[str, Any]:
         "status": detail.check.status.value,
         "item_count": len(detail.items),
     }
+
+
+def start_mr_evidence_context(project_root: Path, run_id: int) -> dict[str, Any]:
+    """Create or reuse a running evidence-context check for one MR run."""
+    config = load_runtime_config(project_root)
+    with _write_connection(project_root) as connection:
+        initialize_literature_schema(connection)
+        initialize_extraction_schema(connection)
+        initialize_mr_schema(connection)
+        initialize_evidence_context_schema(connection)
+        run = _safe_fetchone(
+            connection,
+            """
+            SELECT id, status
+            FROM mr_runs
+            WHERE id = ?
+            """,
+            (run_id,),
+        )
+        if run is None:
+            raise ValueError(f"MR run {run_id} does not exist")
+        if run["status"] != "completed":
+            raise ValueError(
+                f"MR run {run_id} must be completed before checking evidence context"
+            )
+        existing = _safe_fetchone(
+            connection,
+            """
+            SELECT id, status
+            FROM mr_evidence_context_checks
+            WHERE mr_run_id = ?
+              AND status IN (?, ?)
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (
+                run_id,
+                EvidenceContextCheckStatus.CREATED.value,
+                EvidenceContextCheckStatus.RUNNING.value,
+            ),
+        )
+        if existing is not None:
+            return {
+                "check_id": int(existing["id"]),
+                "status": existing["status"],
+                "started": False,
+            }
+
+        check = MREvidenceContextCheck(
+            mr_run_id=run_id,
+            status=EvidenceContextCheckStatus.RUNNING,
+            config=copy.deepcopy(config.get("mr_evidence_context", {})),
+        )
+        create_evidence_context_check(connection, check)
+        return {"check_id": check.id, "status": check.status.value, "started": True}
+
+
+def complete_mr_evidence_context_check(
+    project_root: Path,
+    check_id: int,
+) -> dict[str, Any]:
+    """Complete a previously created evidence-context check."""
+    try:
+        config = load_runtime_config(project_root)
+        ai_client = _evidence_context_ai_client(config)
+        with _write_connection(project_root) as connection:
+            initialize_literature_schema(connection)
+            initialize_extraction_schema(connection)
+            initialize_mr_schema(connection)
+            initialize_evidence_context_schema(connection)
+            detail = run_existing_evidence_context_check(
+                connection,
+                check_id=check_id,
+                config=config,
+                ai_client=ai_client,
+                project_root=project_root,
+            )
+        return {
+            "check_id": detail.check.id,
+            "status": detail.check.status.value,
+            "item_count": len(detail.items),
+        }
+    except Exception as error:
+        _mark_evidence_context_check_failed(project_root, check_id, str(error))
+        return {
+            "check_id": check_id,
+            "status": "failed",
+            "item_count": 0,
+            "failure_message": str(error),
+        }
+
+
+def evidence_context_batch_page_data(
+    project_root: Path,
+    *,
+    limit: int = 50,
+    max_workers: int = DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS,
+) -> dict[str, Any]:
+    """Return recent evidence-context checks and eligible MR runs."""
+    cleanup_stale_running_records(project_root)
+    connection = _connect_existing(project_root)
+    if connection is None:
+        return {
+            "limit": limit,
+            "max_workers": _bounded_evidence_context_worker_count(max_workers),
+            "eligible_runs": [],
+            "recent_checks": [],
+        }
+    try:
+        if not _table_exists(connection, "mr_runs"):
+            return {
+                "limit": limit,
+                "max_workers": _bounded_evidence_context_worker_count(max_workers),
+                "eligible_runs": [],
+                "recent_checks": [],
+            }
+        initialize_evidence_context_schema(connection)
+        eligible_runs = _eligible_evidence_context_runs(connection, limit)
+        recent_checks = _recent_evidence_context_checks(connection, limit)
+        return {
+            "limit": limit,
+            "max_workers": _bounded_evidence_context_worker_count(max_workers),
+            "eligible_runs": eligible_runs,
+            "recent_checks": recent_checks,
+        }
+    finally:
+        connection.close()
+
+
+def start_mr_evidence_context_batch(
+    project_root: Path,
+    *,
+    limit: int = 50,
+    max_workers: int = DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS,
+) -> dict[str, Any]:
+    """Create evidence-context checks for eligible completed MR runs."""
+    config = load_runtime_config(project_root)
+    worker_count = _bounded_evidence_context_worker_count(max_workers)
+    cleanup = cleanup_stale_running_records(project_root)
+    with _write_connection(project_root) as connection:
+        initialize_literature_schema(connection)
+        initialize_extraction_schema(connection)
+        initialize_mr_schema(connection)
+        initialize_evidence_context_schema(connection)
+        eligible_runs = _eligible_evidence_context_runs(connection, limit)
+        check_ids: list[int] = []
+        for run in eligible_runs:
+            check = MREvidenceContextCheck(
+                mr_run_id=int(run["id"]),
+                status=EvidenceContextCheckStatus.RUNNING,
+                config=copy.deepcopy(config.get("mr_evidence_context", {})),
+            )
+            create_evidence_context_check(connection, check)
+            if check.id is not None:
+                check_ids.append(check.id)
+    return {
+        "queued_count": len(check_ids),
+        "check_ids": check_ids,
+        "max_workers": worker_count,
+        "cleanup": cleanup,
+    }
+
+
+def run_mr_evidence_context_batch_checks(
+    project_root: Path,
+    check_ids: list[int],
+    *,
+    max_workers: int = DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS,
+) -> dict[str, Any]:
+    """Complete queued evidence-context checks in parallel."""
+    worker_count = _bounded_evidence_context_worker_count(max_workers)
+
+    def run_one(check_id: int) -> dict[str, Any]:
+        try:
+            return complete_mr_evidence_context_check(project_root, check_id)
+        except Exception as error:
+            return {
+                "check_id": check_id,
+                "status": "failed",
+                "failure_message": str(error),
+            }
+
+    items: list[dict[str, Any] | None] = [None] * len(check_ids)
+    if check_ids:
+        with ThreadPoolExecutor(max_workers=worker_count) as executor:
+            future_to_index = {
+                executor.submit(run_one, check_id): index
+                for index, check_id in enumerate(check_ids)
+            }
+            for future in as_completed(future_to_index):
+                items[future_to_index[future]] = future.result()
+    completed_items = [item for item in items if item is not None]
+    return {
+        "max_workers": worker_count,
+        "items": completed_items,
+        "completed_count": sum(
+            1 for item in completed_items if item.get("status") == "completed"
+        ),
+        "failed_count": sum(
+            1 for item in completed_items if item.get("status") == "failed"
+        ),
+    }
+
+
+def _mark_evidence_context_check_failed(
+    project_root: Path,
+    check_id: int,
+    failure_message: str,
+) -> None:
+    try:
+        with _write_connection(project_root) as connection:
+            initialize_evidence_context_schema(connection)
+            check = load_evidence_context_check(connection, check_id)
+            if check is None:
+                return
+            check.status = EvidenceContextCheckStatus.FAILED
+            check.failure_message = failure_message
+            update_evidence_context_check(connection, check)
+    except Exception:
+        return
+
+
+def _eligible_evidence_context_runs(
+    connection: sqlite3.Connection,
+    limit: int,
+) -> list[dict[str, Any]]:
+    rows = _safe_fetchall(
+        connection,
+        """
+        SELECT
+            mr_runs.id,
+            mr_runs.relation_id,
+            mr_runs.started_at,
+            exposure.entity_text AS exposure_text,
+            outcome.entity_text AS outcome_text,
+            (
+                SELECT mr_results.p_value
+                FROM mr_results
+                WHERE mr_results.mr_run_id = mr_runs.id
+                ORDER BY CASE WHEN LOWER(method_name) = 'ivw' THEN 0 ELSE 1 END, id
+                LIMIT 1
+            ) AS p_value
+        FROM mr_runs
+        LEFT JOIN exposure_outcome_relations AS relation
+            ON relation.id = mr_runs.relation_id
+        LEFT JOIN extracted_entities AS exposure
+            ON exposure.id = relation.exposure_entity_id
+        LEFT JOIN extracted_entities AS outcome
+            ON outcome.id = relation.outcome_entity_id
+        WHERE mr_runs.status = 'completed'
+          AND NOT EXISTS (
+              SELECT 1
+              FROM mr_evidence_context_checks AS check_row
+              WHERE check_row.mr_run_id = mr_runs.id
+                AND check_row.status IN ('created', 'running', 'completed')
+          )
+        ORDER BY mr_runs.id DESC
+        LIMIT ?
+        """,
+        (max(1, int(limit)),),
+    )
+    return [_row_dict(row) for row in rows]
+
+
+def _recent_evidence_context_checks(
+    connection: sqlite3.Connection,
+    limit: int,
+) -> list[dict[str, Any]]:
+    rows = _safe_fetchall(
+        connection,
+        """
+        SELECT
+            check_row.id,
+            check_row.mr_run_id,
+            check_row.status,
+            check_row.prior_mr_status,
+            check_row.rct_status,
+            check_row.source_observation_alignment,
+            check_row.interpretation_category,
+            check_row.failure_message,
+            check_row.started_at,
+            check_row.finished_at,
+            mr_runs.relation_id,
+            exposure.entity_text AS exposure_text,
+            outcome.entity_text AS outcome_text
+        FROM mr_evidence_context_checks AS check_row
+        JOIN mr_runs ON mr_runs.id = check_row.mr_run_id
+        LEFT JOIN exposure_outcome_relations AS relation
+            ON relation.id = mr_runs.relation_id
+        LEFT JOIN extracted_entities AS exposure
+            ON exposure.id = relation.exposure_entity_id
+        LEFT JOIN extracted_entities AS outcome
+            ON outcome.id = relation.outcome_entity_id
+        ORDER BY check_row.id DESC
+        LIMIT ?
+        """,
+        (max(1, int(limit)),),
+    )
+    return [_row_dict(row) for row in rows]
 
 
 def normalization_page_data(
@@ -1088,14 +1438,72 @@ def _relation_normalization_sql(connection: sqlite3.Connection) -> tuple[str, st
 
 def _relation_list_detail(row: sqlite3.Row) -> dict[str, Any]:
     relation = _row_dict(row)
+    missing = _mr_readiness_reasons(relation)
+    relation["mr_readiness"] = "ready" if not missing else "not_ready"
+    relation["mr_readiness_reasons"] = missing
+    return relation
+
+
+def _mr_readiness_reasons(relation: dict[str, Any]) -> list[str]:
     missing: list[str] = []
     if not _has_text(relation.get("exposure_normalized_name")):
         missing.append("missing exposure normalization")
     if not _has_text(relation.get("outcome_normalized_name")):
         missing.append("missing outcome normalization")
-    relation["mr_readiness"] = "ready" if not missing else "not_ready"
-    relation["mr_readiness_reasons"] = missing
-    return relation
+    if _looks_like_intervention_or_drug(relation.get("exposure_text")):
+        missing.append("exposure looks intervention/drug-like; run manually")
+    if _looks_like_non_trait_phrase(relation.get("exposure_text")):
+        missing.append("exposure is not a concise MR trait")
+    if _looks_like_non_trait_phrase(relation.get("outcome_text")):
+        missing.append("outcome is not a concise MR trait")
+    return missing
+
+
+def _looks_like_intervention_or_drug(value: Any) -> bool:
+    text = str(value or "").casefold()
+    if not text:
+        return False
+    patterns = [
+        "therapy",
+        "treatment",
+        "treated",
+        "administration",
+        "supplementation",
+        "dose reduction",
+        "dose reductions",
+        "oral ",
+        "intravenous ",
+        "subcutaneous ",
+        "dialysis dependence",
+        "etelcalcetide",
+        "cinacalcet",
+        "sevelamer",
+        "calcitriol",
+    ]
+    return any(pattern in text for pattern in patterns)
+
+
+def _looks_like_non_trait_phrase(value: Any) -> bool:
+    text = " ".join(str(value or "").casefold().split())
+    if not text:
+        return False
+    if len(text.split()) > 8:
+        return True
+    patterns = [
+        "maintaining ",
+        " above ",
+        " below ",
+        "decrease in ",
+        "increase in ",
+        "exacerbate ",
+        "development and prognosis",
+        "dose reduction",
+        "dose reductions",
+        "variant",
+        "mutation",
+        "polymorphism",
+    ]
+    return any(pattern in text for pattern in patterns)
 
 
 def _has_text(value: Any) -> bool:
@@ -1481,6 +1889,30 @@ def _bounded_worker_count(value: int | None) -> int:
     except (TypeError, ValueError):
         parsed = DEFAULT_MR_BATCH_WORKERS
     return max(1, min(parsed, MAX_MR_BATCH_WORKERS))
+
+
+def _bounded_evidence_context_worker_count(value: int | None) -> int:
+    try:
+        parsed = int(
+            value
+            if value is not None
+            else DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS
+        )
+    except (TypeError, ValueError):
+        parsed = DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS
+    return max(1, min(parsed, MAX_EVIDENCE_CONTEXT_BATCH_WORKERS))
+
+
+def _stale_cutoff(stale_after_hours: int) -> str:
+    hours = max(1, int(stale_after_hours))
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+
+
+def _evidence_context_ai_client(config: dict[str, Any]):
+    ai_config = load_ai_config(config)
+    if not ai_config.enabled or ai_config.api_key is None:
+        return None
+    return create_ai_client(ai_config)
 
 
 def _extraction_result_summary(result) -> dict[str, Any]:

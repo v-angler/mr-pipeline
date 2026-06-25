@@ -43,5 +43,23 @@
       {% endif %}
       {% block content %}{% endblock %}
     </main>
+    {% if message or error %}
+      <script>
+        (function () {
+          if (!window.history || !window.history.replaceState) return;
+          var url = new URL(window.location.href);
+          var changed = false;
+          ["message", "error"].forEach(function (key) {
+            if (url.searchParams.has(key)) {
+              url.searchParams.delete(key);
+              changed = true;
+            }
+          });
+          if (changed) {
+            window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+          }
+        })();
+      </script>
+    {% endif %}
   </body>
 </html>

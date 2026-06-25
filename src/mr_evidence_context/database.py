@@ -260,6 +260,38 @@ def delete_evidence_context_check(
     return cursor.rowcount > 0
 
 
+def mark_stale_evidence_context_checks_failed(
+    connection: sqlite3.Connection,
+    *,
+    started_before: str,
+    failure_message: str = (
+        "Evidence-context check was still running after the stale-check cutoff."
+    ),
+) -> int:
+    """Mark old non-terminal evidence-context checks as failed."""
+    cursor = connection.execute(
+        """
+        UPDATE mr_evidence_context_checks
+        SET status = ?,
+            failure_message = ?,
+            finished_at = ?
+        WHERE status IN (?, ?)
+          AND finished_at IS NULL
+          AND started_at < ?
+        """,
+        (
+            EvidenceContextCheckStatus.FAILED.value,
+            failure_message,
+            _utc_now(),
+            EvidenceContextCheckStatus.CREATED.value,
+            EvidenceContextCheckStatus.RUNNING.value,
+            started_before,
+        ),
+    )
+    connection.commit()
+    return int(cursor.rowcount)
+
+
 def create_evidence_context_item(
     connection: sqlite3.Connection,
     item: MREvidenceContextItem,

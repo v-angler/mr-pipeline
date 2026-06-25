@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Evidence Context Batch · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>Evidence Context Batch</h1>
+    <p>Background PubMed evidence checks for completed MR runs</p>
+  </div>
+  <div class="heading-actions">
+    <a class="button-link" href="/runs">View runs</a>
+  </div>
+</section>
+
+<section>
+  <form id="evidence-context-batch-form" class="tool-form" method="post" action="/evidence-context-batch/run">
+    <div class="section-title">
+      <h2>Batch Scope</h2>
+      <span class="status-pill muted compact">{{ max_workers }} workers</span>
+    </div>
+    <div class="form-row">
+      <label>
+        Completed run limit
+        <input type="number" name="limit" value="{{ limit }}" min="1" max="500">
+      </label>
+      <label>
+        Workers
+        <input type="number" name="max_workers" value="{{ max_workers }}" min="1" max="8">
+      </label>
+    </div>
+    <div id="evidence-context-batch-running" class="notice running" role="status" aria-live="polite" hidden>
+      Queueing evidence-context checks...
+    </div>
+    <button id="evidence-context-batch-submit" type="submit" data-running-text="Queueing...">Queue checks</button>
+  </form>
+</section>
+
+<section>
+  <div class="section-title"><h2>Eligible MR Runs</h2></div>
+  {% if eligible_runs %}
+    <table class="compact-table">
+      <thead>
+        <tr>
+          <th>MR run</th>
+          <th>Relation</th>
+          <th>Exposure</th>
+          <th>Outcome</th>
+          <th>IVW p value</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for run in eligible_runs %}
+          <tr>
+            <td><a href="/mr-runs/{{ run.id }}">#{{ run.id }}</a></td>
+            <td>{{ run.relation_id or "manual" }}</td>
+            <td>{{ run.exposure_text or "" }}</td>
+            <td>{{ run.outcome_text or "" }}</td>
+            <td>{% if run.p_value is not none %}{{ "%.3g"|format(run.p_value) }}{% else %}NA{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">No completed MR runs need evidence-context checks in the current scope.</p>
+  {% endif %}
+</section>
+
+<section>
+  <div class="section-title"><h2>Recent Checks</h2></div>
+  {% if recent_checks %}
+    <table class="compact-table">
+      <thead>
+        <tr>
+          <th>Check</th>
+          <th>MR run</th>
+          <th>Status</th>
+          <th>Prior MR</th>
+          <th>RCT</th>
+          <th>Interpretation</th>
+          <th>Failure</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for check in recent_checks %}
+          <tr>
+            <td>#{{ check.id }}</td>
+            <td><a href="/mr-runs/{{ check.mr_run_id }}">#{{ check.mr_run_id }}</a></td>
+            <td>{{ check.status }}</td>
+            <td>{{ check.prior_mr_status or "" }}</td>
+            <td>{{ check.rct_status or "" }}</td>
+            <td>{{ check.interpretation_category or "" }}</td>
+            <td>{{ check.failure_message or "" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">No evidence-context checks have been created.</p>
+  {% endif %}
+</section>
+
+{% set has_running = recent_checks | selectattr("status", "equalto", "running") | list | length > 0 %}
+{% if has_running %}
+  <script>setTimeout(function () { window.location.reload(); }, 30000);</script>
+{% endif %}
+<script>
+  (function () {
+    var form = document.getElementById("evidence-context-batch-form");
+    if (!form) return;
+    form.addEventListener("submit", function () {
+      var notice = document.getElementById("evidence-context-batch-running");
+      var button = document.getElementById("evidence-context-batch-submit");
+      if (notice) notice.hidden = false;
+      if (button) {
+        button.disabled = true;
+        button.textContent = button.dataset.runningText || "Queueing...";
+      }
+      form.setAttribute("aria-busy", "true");
+    });
+  })();
+</script>
+{% endblock %}

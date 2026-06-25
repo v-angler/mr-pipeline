@@ -544,6 +544,48 @@ def test_run_mr_analysis_can_run_full_mr_estimation_stage():
     assert result_row == ("IVW", 2.0, 3)
 
 
+def test_run_mr_analysis_marks_unexpected_estimation_errors_failed():
+    connection = sqlite3.connect(":memory:")
+    initialize_mr_schema(connection)
+    search_client = FakeTraitSearchClient(
+        {
+            "body mass index": [_dataset("ieu-a-2", "Body mass index", 200000)],
+            "serum urate": [_dataset("ieu-b-5137", "Urate", 440466)],
+        }
+    )
+
+    class FailingAnalysisClient(FakeAnalysisClient):
+        def fetch_top_hits(self, dataset_id, **kwargs):
+            raise RuntimeError("OpenGWAS returned 401 Unauthorized")
+
+    result = run_mr_analysis(
+        relation_id=11,
+        connection=connection,
+        exposure=TraitMatchTarget(role="exposure", entity_text="body mass index"),
+        outcome=TraitMatchTarget(role="outcome", entity_text="serum urate"),
+        search_client=search_client,
+        analysis_client=FailingAnalysisClient(top_hits=[], associations=[]),
+        config={
+            "gwas": {"population": "EUR"},
+            "mr": {
+                "instrument_p_value_threshold": 5e-8,
+                "min_instruments": 3,
+                "clump": {"enabled": True, "r2": 0.001, "kb": 5000},
+            },
+        },
+        persist=True,
+        run_methods=True,
+    )
+
+    run = load_mr_run(connection, result.mr_run_id)
+    assert result.status == "failed"
+    assert result.failure_reason == "mr_analysis_error"
+    assert result.failure_message == "OpenGWAS returned 401 Unauthorized"
+    assert run is not None
+    assert run.status == "failed"
+    assert run.failure_reason == "mr_analysis_error"
+
+
 class FakeTraitSearchClient:
     def __init__(self, results_by_query):
         self.results_by_query = results_by_query

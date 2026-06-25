@@ -213,6 +213,9 @@
 
       {% set context = detail.evidence_context %}
       {% set synthesis = context.check.synthesis %}
+      {% if context.check.status == "running" %}
+        <div class="notice running" role="status">Evidence context check is running.</div>
+      {% endif %}
       {% if context.check.failure_message %}
         <div class="notice error">{{ context.check.failure_message }}</div>
       {% endif %}

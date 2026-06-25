@@ -408,14 +408,21 @@ async def mr_evidence_context_submit(
     request: Request,
     run_id: int,
 ) -> RedirectResponse:
-    """Run one evidence-context check and return to the MR detail page."""
+    """Start one evidence-context check and return to the MR detail page."""
     try:
-        result = services.run_mr_evidence_context(_project_root(request), run_id)
+        root = _project_root(request)
+        result = services.start_mr_evidence_context(root, run_id)
+        if result["started"]:
+            services.start_background_task(
+                services.complete_mr_evidence_context_check,
+                root,
+                result["check_id"],
+            )
         return _redirect(
             f"/mr-runs/{run_id}",
             message=(
-                f"Evidence context check #{result['check_id']} finished with status "
-                f"{result['status']} and {result['item_count']} evidence items."
+                f"Evidence context check #{result['check_id']} "
+                f"{'started' if result['started'] else 'is already running'}."
             ),
         )
     except Exception as error:
@@ -430,6 +437,7 @@ async def runs(
 ) -> HTMLResponse:
     """Render run history."""
     root = _project_root(request)
+    services.cleanup_stale_running_records(root)
     return _render(
         request,
         "runs.html",
@@ -541,6 +549,63 @@ async def mr_batch_submit(
             extra={
                 "error": str(error),
             },
+        )
+
+
+@router.get("/evidence-context-batch", response_class=HTMLResponse)
+async def evidence_context_batch_form(
+    request: Request,
+    limit: int = Query(50, ge=1, le=500),
+    max_workers: int = Query(
+        services.DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS,
+        ge=1,
+        le=services.MAX_EVIDENCE_CONTEXT_BATCH_WORKERS,
+    ),
+    message: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
+    """Render Evidence Context batch controls."""
+    return _render_evidence_context_batch(
+        request,
+        limit=limit,
+        max_workers=max_workers,
+        extra={"message": message, "error": error},
+    )
+
+
+@router.post("/evidence-context-batch/run")
+async def evidence_context_batch_submit(
+    request: Request,
+    limit: int = Form(50),
+    max_workers: int = Form(services.DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS),
+) -> RedirectResponse:
+    """Queue Evidence Context checks for completed MR runs."""
+    try:
+        root = _project_root(request)
+        result = services.start_mr_evidence_context_batch(
+            root,
+            limit=limit,
+            max_workers=max_workers,
+        )
+        if result["check_ids"]:
+            services.start_background_task(
+                services.run_mr_evidence_context_batch_checks,
+                root,
+                result["check_ids"],
+                max_workers=result["max_workers"],
+            )
+        return _redirect(
+            "/evidence-context-batch",
+            limit=limit,
+            max_workers=result["max_workers"],
+            message=f"Queued {result['queued_count']} evidence-context checks.",
+        )
+    except Exception as error:
+        return _redirect(
+            "/evidence-context-batch",
+            limit=limit,
+            max_workers=max_workers,
+            error=str(error),
         )
 
 
@@ -687,6 +752,24 @@ def _render_mr_batch(
     return _render(request, "mr_batch.html", context)
 
 
+def _render_evidence_context_batch(
+    request: Request,
+    *,
+    limit: int,
+    max_workers: int,
+    extra: dict[str, Any] | None = None,
+) -> HTMLResponse:
+    root = _project_root(request)
+    context = services.evidence_context_batch_page_data(
+        root,
+        limit=limit,
+        max_workers=max_workers,
+    )
+    if extra:
+        context.update(extra)
+    return _render(request, "evidence_context_batch.html", context)
+
+
 def _render(
     request: Request, template_name: str, context: dict[str, Any]
 ) -> HTMLResponse:
@@ -709,6 +792,7 @@ def _render(
                     ("/normalization", "Normalization"),
                     ("/mr-analysis", "MR Analysis"),
                     ("/mr-batch", "MR Batch"),
+                    ("/evidence-context-batch", "Evidence Context Batch"),
                 ],
             },
             {

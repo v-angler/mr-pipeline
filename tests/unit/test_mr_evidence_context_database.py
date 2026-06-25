@@ -26,8 +26,10 @@ from mr_evidence_context import (
     delete_evidence_context_item,
     initialize_evidence_context_schema,
     list_evidence_context_checks,
+    load_evidence_context_check,
     load_evidence_context_detail,
     load_evidence_context_item,
+    mark_stale_evidence_context_checks_failed,
     update_evidence_context_check,
     update_evidence_context_item,
 )
@@ -244,6 +246,38 @@ def test_deleting_check_or_mr_run_cascades_to_context_rows():
     assert connection.execute(
         "SELECT COUNT(*) FROM mr_evidence_context_items"
     ).fetchone()[0] == 0
+
+
+def test_mark_stale_evidence_context_checks_failed_updates_old_running_checks():
+    connection, mr_run_id, _ = _database()
+    check = MREvidenceContextCheck(
+        mr_run_id=mr_run_id,
+        status=EvidenceContextCheckStatus.RUNNING,
+    )
+    create_evidence_context_check(connection, check)
+    fresh_check = MREvidenceContextCheck(
+        mr_run_id=mr_run_id,
+        status=EvidenceContextCheckStatus.RUNNING,
+    )
+    create_evidence_context_check(connection, fresh_check)
+    connection.execute(
+        "UPDATE mr_evidence_context_checks SET started_at = ? WHERE id = ?",
+        ("2026-01-01T00:00:00+00:00", check.id),
+    )
+    connection.commit()
+
+    updated = mark_stale_evidence_context_checks_failed(
+        connection,
+        started_before="2026-01-02T00:00:00+00:00",
+    )
+
+    assert updated == 1
+    assert load_evidence_context_check(connection, check.id).status is (
+        EvidenceContextCheckStatus.FAILED
+    )
+    assert load_evidence_context_check(connection, fresh_check.id).status is (
+        EvidenceContextCheckStatus.RUNNING
+    )
 
 
 def test_schema_upgrade_adds_fact_extraction_columns_to_existing_tables():

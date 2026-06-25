@@ -48,6 +48,7 @@ The pipeline consists of seven main stages:
 - Identify whether completed MR results are already covered by prior MR studies, RCTs, systematic reviews, or meta-analyses
 - Classify agreement or disagreement between the current MR result, the source observational claim, and existing biomedical evidence
 - Run and inspect single-result evidence checks from the persisted MR run detail page
+- Queue single-run and batch evidence checks in the WebUI while progress is tracked in persisted check rows
 - Extract study facts per article, then synthesize research progress from direct and mechanistically related evidence only
 
 ### Stage 5: Generate Automated Reports

@@ -67,6 +67,7 @@ def test_webui_app_registers_expected_routes(tmp_path):
     assert "/normalization" in route_paths
     assert "/database" in route_paths
     assert "/mr-runs/{run_id}/evidence-context" in route_paths
+    assert "/evidence-context-batch" in route_paths
     assert app.state.project_root == tmp_path
 
 
@@ -151,16 +152,42 @@ def test_mr_run_detail_shows_evidence_context_history_and_items(tmp_path):
     asyncio.run(request_page())
 
 
+def test_flash_message_query_params_are_cleared_after_render(tmp_path):
+    _write_config(tmp_path)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get("/runs?message=queued")
+            assert response.status_code == 200
+            assert "queued" in response.text
+            assert '["message", "error"]' in response.text
+            assert "window.history.replaceState" in response.text
+
+    asyncio.run(request_page())
+
+
 def test_mr_evidence_context_post_redirects_to_run_detail(tmp_path, monkeypatch):
     _write_config(tmp_path)
+    queued_tasks = []
     monkeypatch.setattr(
         webui_services,
-        "run_mr_evidence_context",
+        "start_mr_evidence_context",
         lambda project_root, run_id: {
             "check_id": 12,
-            "status": "completed",
-            "item_count": 3,
+            "status": "running",
+            "started": True,
         },
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "start_background_task",
+        lambda function, *args, **kwargs: queued_tasks.append(
+            (function, args, kwargs)
+        ),
     )
     app = create_app(project_root=tmp_path, start_datasette=False)
 
@@ -176,11 +203,104 @@ def test_mr_evidence_context_post_redirects_to_run_detail(tmp_path, monkeypatch)
             assert response.status_code == 303
             assert response.headers["location"].startswith("/mr-runs/7?message=")
             assert (
-                "check+%2312+finished+with+status+completed+and+3+evidence+items"
+                "Evidence+context+check+%2312+started"
                 in response.headers["location"]
             )
+            assert queued_tasks == [
+                (
+                    webui_services.complete_mr_evidence_context_check,
+                    (tmp_path, 12),
+                    {},
+                )
+            ]
 
     asyncio.run(submit())
+
+
+def test_evidence_context_batch_page_and_submit_queue_background_work(
+    tmp_path,
+    monkeypatch,
+):
+    _write_config(tmp_path)
+    queued_tasks = []
+    monkeypatch.setattr(
+        webui_services,
+        "evidence_context_batch_page_data",
+        lambda project_root, **kwargs: {
+            "limit": kwargs["limit"],
+            "max_workers": kwargs["max_workers"],
+            "eligible_runs": [
+                {
+                    "id": 57,
+                    "relation_id": 356,
+                    "exposure_text": "phosphorus",
+                    "outcome_text": "DXA-derived BMD Z-scores",
+                    "p_value": 1e-10,
+                }
+            ],
+            "recent_checks": [],
+        },
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "start_mr_evidence_context_batch",
+        lambda project_root, **kwargs: {
+            "queued_count": 2,
+            "check_ids": [21, 22],
+            "max_workers": kwargs["max_workers"],
+            "cleanup": {"mr_runs": 0, "evidence_context_checks": 0},
+        },
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "start_background_task",
+        lambda function, *args, **kwargs: queued_tasks.append(
+            (function, args, kwargs)
+        ),
+    )
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_pages():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            page = await client.get("/evidence-context-batch")
+            assert page.status_code == 200
+            assert "Evidence Context Batch" in page.text
+            assert 'action="/evidence-context-batch/run"' in page.text
+            assert "phosphorus" in page.text
+
+            response = await client.post(
+                "/evidence-context-batch/run",
+                data={"limit": "25", "max_workers": "2"},
+                follow_redirects=False,
+            )
+            assert response.status_code == 303
+            assert "Queued+2+evidence-context+checks" in response.headers["location"]
+            assert queued_tasks == [
+                (
+                    webui_services.run_mr_evidence_context_batch_checks,
+                    (tmp_path, [21, 22]),
+                    {"max_workers": 2},
+                )
+            ]
+
+    asyncio.run(request_pages())
+
+
+def test_mr_readiness_rejects_obvious_intervention_or_non_trait_phrases():
+    relation = {
+        "exposure_text": "sevelamer",
+        "outcome_text": "decrease in serum phosphorus levels",
+        "exposure_normalized_name": "Sevelamer",
+        "outcome_normalized_name": "Serum phosphate",
+    }
+
+    reasons = webui_services._mr_readiness_reasons(relation)
+
+    assert "exposure looks intervention/drug-like; run manually" in reasons
+    assert "outcome is not a concise MR trait" in reasons
 
 
 def test_webui_extraction_page_offers_ai_method(tmp_path):
