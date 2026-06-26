@@ -29,7 +29,7 @@ package "Pipeline Backend" {
   component "Configuration" as Configuration <<interface>>
   component "Workflow APIs\nretrieval, extraction,\nnormalization" as WorkflowAPI <<interface>>
   component "MR Analysis API\ntrait matching, preparation,\nand MR methods" as MRAnalysisAPI <<interface>>
-  component "Result APIs\nruns, literature,\nrelations, MR outputs" as ResultAPI <<interface>>
+  component "Result APIs\nruns, literature,\nrelations, MR outputs,\nand sensitivity summaries" as ResultAPI <<interface>>
 }
 
 package "Local Tools" {
@@ -68,7 +68,7 @@ Routes --> Static : serves assets
 Services --> Configuration : reads merged config
 Services --> WorkflowAPI : starts pipeline work
 Services --> MRAnalysisAPI : runs transient MR analysis
-Services --> ResultAPI : reads result summaries
+Services --> ResultAPI : reads result summaries\nand MR sensitivity labels
 
 WorkflowAPI --> SQLite : reads / writes
 MRAnalysisAPI --> SQLite : reads / writes\nwhen persisted

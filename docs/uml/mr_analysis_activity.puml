@@ -90,9 +90,10 @@ while (Unprocessed planned\nGWAS dataset pair remains?) is (yes)
       :Apply MR quality checks\nand remove unusable SNPs;
 
       if (Enough harmonized SNPs?) then (yes)
-        :Run configured MR methods\nand sensitivity checks;
-        :Combine estimates,\ndiagnostics, and plots;
-        :Persist MR results,\nmethod outputs, and run status;
+        :Run configured MR methods\nand method diagnostics;
+        :Persist MR results,\ndiagnostics, and run status;
+        :Compute conservative\nMR sensitivity summary\nfrom stored diagnostics;
+        :Combine estimates,\ndiagnostics, and\ninterpretation labels;
       else (no)
         :Store insufficient-harmonized-SNPs\nrun status;
       endif

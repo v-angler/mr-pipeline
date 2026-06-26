@@ -32,6 +32,7 @@ package "src/mr_analysis" as MRAnalysis {
   component "opengwas.py\nOpenGWAS client\nand response cache" as OpenGWASClient <<implemented>>
   component "preparation.py\nselect instruments,\nclump, fetch outcome,\nharmonize SNPs" as Preparation <<implemented>>
   component "methods.py\nrun MR methods\nand diagnostics" as Methods <<implemented>>
+  component "sensitivity.py\nconservative summary\nfrom MR diagnostics" as Sensitivity <<implemented>>
   component "database.py\ninitialize_mr_schema()\nstore run metadata\nand MR outputs" as Database <<implemented>>
   component "models.py\nGWASDataset, MRRun,\nMRInstrument, MRResult" as Models <<implemented>>
 }
@@ -42,7 +43,8 @@ TraitMatching -[hidden]down- TraitReviewer
 TraitReviewer -[hidden]down- OpenGWASClient
 OpenGWASClient -[hidden]down- Preparation
 Preparation -[hidden]down- Methods
-Methods -[hidden]down- Database
+Methods -[hidden]down- Sensitivity
+Sensitivity -[hidden]down- Database
 Database -[hidden]down- Models
 SQLite -[hidden]down- Cache
 
@@ -52,6 +54,7 @@ Workflow --> TraitMatching : maps entities to\naccepted GWAS datasets
 Workflow --> Workflow : applies dataset-pair\nexecution strategy
 Workflow --> Preparation : prepares MR inputs
 Workflow --> Methods : runs estimates
+Workflow --> Sensitivity : computes conservative\ninterpretation summary
 Workflow --> Database : persists run status
 Workflow --> Models : returns result summary
 
@@ -73,6 +76,9 @@ Preparation --> Models : creates MR inputs
 
 Methods --> Database : stores estimates\nand diagnostics
 Methods --> Models : creates MRResult
+
+Sensitivity --> Database : reads stored\nMR diagnostics
+Sensitivity --> Models : returns sensitivity\nsummary dataclass
 
 Database -left-> SQLite : reads / writes
 Database --> Models : stores dataclasses
