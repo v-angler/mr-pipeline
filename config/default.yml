@@ -156,6 +156,17 @@ mr:
     - weighted_median
   instrument_p_value_threshold: 5e-8
   p_value_threshold: 0.05
+  sensitivity:
+    p_value_threshold: 0.05
+    heterogeneity:
+      q_p_value_threshold: 0.05
+      q_per_df_moderate_threshold: 1.25
+      q_per_df_high_threshold: 2.0
+    pleiotropy:
+      egger_intercept_p_value_threshold: 0.05
+    interpretation:
+      require_outlier_analysis_for_high_strength: true
+      require_steiger_for_high_strength: true
   min_instruments: 3
   clump:
     enabled: true

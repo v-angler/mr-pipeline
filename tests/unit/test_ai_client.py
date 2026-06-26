@@ -69,6 +69,26 @@ def test_default_mr_dataset_pair_strategy_is_ai_best_match():
     assert config["mr"]["dataset_pair_strategy"] == "ai_best_match"
 
 
+def test_default_mr_sensitivity_thresholds_are_configured():
+    with DEFAULT_CONFIG_PATH.open("r", encoding="utf-8") as config_file:
+        config = yaml.safe_load(config_file)
+
+    sensitivity_config = config["mr"]["sensitivity"]
+
+    assert sensitivity_config["p_value_threshold"] == 0.05
+    assert sensitivity_config["heterogeneity"]["q_p_value_threshold"] == 0.05
+    assert sensitivity_config["heterogeneity"]["q_per_df_moderate_threshold"] == 1.25
+    assert sensitivity_config["heterogeneity"]["q_per_df_high_threshold"] == 2.0
+    assert sensitivity_config["pleiotropy"]["egger_intercept_p_value_threshold"] == 0.05
+    assert (
+        sensitivity_config["interpretation"][
+            "require_outlier_analysis_for_high_strength"
+        ]
+        is True
+    )
+    assert sensitivity_config["interpretation"]["require_steiger_for_high_strength"] is True
+
+
 def test_load_prompt_templates_reads_default_pair_selection_prompt():
     with DEFAULT_CONFIG_PATH.open("r", encoding="utf-8") as config_file:
         config = yaml.safe_load(config_file)

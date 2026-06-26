@@ -69,3 +69,67 @@ def test_sensitivity_summary_requires_diagnostics_for_robust_interpretation():
     assert summary.pleiotropy_status == "unknown"
     assert summary.evidence_strength == "low"
     assert summary.interpretation == "suggestive_but_unconfirmed"
+
+
+def test_sensitivity_summary_uses_configured_thresholds():
+    config = {
+        "mr": {
+            "sensitivity": {
+                "p_value_threshold": 0.05,
+                "heterogeneity": {
+                    "q_p_value_threshold": 0.001,
+                    "q_per_df_moderate_threshold": 1.5,
+                    "q_per_df_high_threshold": 3.0,
+                },
+                "pleiotropy": {
+                    "egger_intercept_p_value_threshold": 0.001,
+                },
+                "interpretation": {
+                    "require_outlier_analysis_for_high_strength": True,
+                    "require_steiger_for_high_strength": True,
+                },
+            }
+        }
+    }
+
+    summary = summarize_mr_sensitivity(
+        [
+            {
+                "method_name": "IVW",
+                "estimate": 0.2,
+                "standard_error": 0.05,
+                "p_value": 0.001,
+                "snp_count": 10,
+                "diagnostics": {
+                    "q_statistic": 9.9,
+                    "q_df": 9,
+                    "q_p_value": 0.04,
+                },
+            },
+            {
+                "method_name": "MR-Egger",
+                "estimate": 0.19,
+                "standard_error": 0.05,
+                "p_value": 0.002,
+                "snp_count": 10,
+                "diagnostics": {
+                    "intercept": 0.01,
+                    "intercept_p_value": 0.04,
+                },
+            },
+            {
+                "method_name": "Weighted median",
+                "estimate": 0.18,
+                "standard_error": 0.05,
+                "p_value": 0.003,
+                "snp_count": 10,
+                "diagnostics": {},
+            },
+        ],
+        config=config,
+    )
+
+    assert summary.heterogeneity_status == "low"
+    assert summary.pleiotropy_status == "not_detected"
+    assert summary.evidence_strength == "moderate"
+    assert summary.interpretation == "suggestive_but_unconfirmed"

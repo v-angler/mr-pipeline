@@ -7,6 +7,8 @@ from typing import Any
 
 
 SIGNIFICANCE_THRESHOLD = 0.05
+Q_PER_DF_MODERATE_THRESHOLD = 1.25
+Q_PER_DF_HIGH_THRESHOLD = 2.0
 
 
 @dataclass(frozen=True)
@@ -28,24 +30,40 @@ class MRSensitivitySummary:
 def summarize_mr_sensitivity(
     results: list[dict[str, Any]],
     *,
+    config: dict[str, Any] | None = None,
     p_value_threshold: float = SIGNIFICANCE_THRESHOLD,
 ) -> MRSensitivitySummary:
     """Summarize MR evidence quality from stored method results and diagnostics."""
-    by_method = {_normalize_method_name(result.get("method_name", "")): result for result in results}
+    thresholds = _resolve_thresholds(
+        config,
+        fallback_p_value_threshold=p_value_threshold,
+    )
+    by_method = {
+        _normalize_method_name(result.get("method_name", "")): result
+        for result in results
+    }
     ivw = by_method.get("ivw")
     egger = by_method.get("mr_egger")
     weighted_median = by_method.get("weighted_median")
     primary = ivw or next(iter(results), None)
 
-    mr_signal = _mr_signal(primary, p_value_threshold=p_value_threshold)
+    mr_signal = _mr_signal(
+        primary,
+        p_value_threshold=thresholds["p_value_threshold"],
+    )
     method_consistency = _method_consistency(
         [result for result in (ivw, egger, weighted_median) if result is not None],
-        p_value_threshold=p_value_threshold,
+        p_value_threshold=thresholds["p_value_threshold"],
     )
-    heterogeneity_status = _heterogeneity_status(ivw, p_value_threshold=p_value_threshold)
+    heterogeneity_status = _heterogeneity_status(
+        ivw,
+        q_p_value_threshold=thresholds["q_p_value_threshold"],
+        q_per_df_moderate_threshold=thresholds["q_per_df_moderate_threshold"],
+        q_per_df_high_threshold=thresholds["q_per_df_high_threshold"],
+    )
     pleiotropy_status = _pleiotropy_status(
         egger,
-        p_value_threshold=p_value_threshold,
+        intercept_p_value_threshold=thresholds["egger_intercept_p_value_threshold"],
     )
     outlier_status = "unknown"
     steiger_direction = "unknown"
@@ -56,12 +74,26 @@ def summarize_mr_sensitivity(
         pleiotropy_status=pleiotropy_status,
         outlier_status=outlier_status,
         steiger_direction=steiger_direction,
+        require_outlier_analysis_for_high_strength=thresholds[
+            "require_outlier_analysis_for_high_strength"
+        ],
+        require_steiger_for_high_strength=thresholds[
+            "require_steiger_for_high_strength"
+        ],
     )
     interpretation = _interpretation(
         mr_signal=mr_signal,
         method_consistency=method_consistency,
         heterogeneity_status=heterogeneity_status,
         pleiotropy_status=pleiotropy_status,
+        outlier_status=outlier_status,
+        steiger_direction=steiger_direction,
+        require_outlier_analysis_for_high_strength=thresholds[
+            "require_outlier_analysis_for_high_strength"
+        ],
+        require_steiger_for_high_strength=thresholds[
+            "require_steiger_for_high_strength"
+        ],
     )
     diagnostics = {
         "ivw_q_statistic": _diagnostic_number(ivw, "q_statistic"),
@@ -89,7 +121,9 @@ def summarize_mr_sensitivity(
             evidence_strength=evidence_strength,
             interpretation=interpretation,
         ),
-        diagnostics={key: value for key, value in diagnostics.items() if value is not None},
+        diagnostics={
+            key: value for key, value in diagnostics.items() if value is not None
+        },
     )
 
 
@@ -139,7 +173,9 @@ def _method_consistency(
 def _heterogeneity_status(
     ivw: dict[str, Any] | None,
     *,
-    p_value_threshold: float,
+    q_p_value_threshold: float,
+    q_per_df_moderate_threshold: float,
+    q_per_df_high_threshold: float,
 ) -> str:
     if ivw is None:
         return "unknown"
@@ -149,11 +185,11 @@ def _heterogeneity_status(
     if q_statistic is None or q_df is None or q_df <= 0:
         return "unknown"
     q_per_df = q_statistic / q_df
-    if q_p_value is not None and q_p_value < p_value_threshold:
+    if q_p_value is not None and q_p_value < q_p_value_threshold:
         return "high"
-    if q_per_df >= 2:
+    if q_per_df >= q_per_df_high_threshold:
         return "high"
-    if q_per_df >= 1.25:
+    if q_per_df >= q_per_df_moderate_threshold:
         return "moderate"
     return "low"
 
@@ -161,12 +197,16 @@ def _heterogeneity_status(
 def _pleiotropy_status(
     egger: dict[str, Any] | None,
     *,
-    p_value_threshold: float,
+    intercept_p_value_threshold: float,
 ) -> str:
     intercept_p_value = _diagnostic_number(egger, "intercept_p_value")
     if intercept_p_value is None:
         return "unknown"
-    return "detected" if intercept_p_value < p_value_threshold else "not_detected"
+    return (
+        "detected"
+        if intercept_p_value < intercept_p_value_threshold
+        else "not_detected"
+    )
 
 
 def _evidence_strength(
@@ -177,6 +217,8 @@ def _evidence_strength(
     pleiotropy_status: str,
     outlier_status: str,
     steiger_direction: str,
+    require_outlier_analysis_for_high_strength: bool,
+    require_steiger_for_high_strength: bool,
 ) -> str:
     if mr_signal != "significant":
         return "low"
@@ -191,8 +233,16 @@ def _evidence_strength(
         and outlier_status in {"none_detected", "unknown"}
         and steiger_direction in {"correct", "unknown"}
     ):
-        return "high" if outlier_status != "unknown" and steiger_direction != "unknown" else "moderate"
-    return "moderate" if method_consistency in {"consistent", "partially_consistent"} else "low"
+        if require_outlier_analysis_for_high_strength and outlier_status == "unknown":
+            return "moderate"
+        if require_steiger_for_high_strength and steiger_direction == "unknown":
+            return "moderate"
+        return "high"
+    return (
+        "moderate"
+        if method_consistency in {"consistent", "partially_consistent"}
+        else "low"
+    )
 
 
 def _interpretation(
@@ -201,6 +251,10 @@ def _interpretation(
     method_consistency: str,
     heterogeneity_status: str,
     pleiotropy_status: str,
+    outlier_status: str,
+    steiger_direction: str,
+    require_outlier_analysis_for_high_strength: bool,
+    require_steiger_for_high_strength: bool,
 ) -> str:
     if mr_signal == "unknown":
         return "insufficient_data"
@@ -212,6 +266,10 @@ def _interpretation(
         return "suggestive_but_heterogeneous"
     if mr_signal == "significant" and method_consistency == "consistent":
         if heterogeneity_status == "low" and pleiotropy_status == "not_detected":
+            if require_outlier_analysis_for_high_strength and outlier_status == "unknown":
+                return "suggestive_but_unconfirmed"
+            if require_steiger_for_high_strength and steiger_direction == "unknown":
+                return "suggestive_but_unconfirmed"
             return "robust"
         return "suggestive_but_unconfirmed"
     return "unreliable" if mr_signal == "non_significant" else "suggestive_but_unconfirmed"
@@ -274,3 +332,63 @@ def _effect_sign(value: float) -> str:
 
 def _normalize_method_name(method_name: str) -> str:
     return method_name.lower().replace("-", "_").replace(" ", "_")
+
+
+def _resolve_thresholds(
+    config: dict[str, Any] | None,
+    *,
+    fallback_p_value_threshold: float,
+) -> dict[str, Any]:
+    mr_config = config.get("mr", {}) if isinstance(config, dict) else {}
+    sensitivity_config = mr_config.get("sensitivity", {})
+    heterogeneity_config = sensitivity_config.get("heterogeneity", {})
+    pleiotropy_config = sensitivity_config.get("pleiotropy", {})
+    interpretation_config = sensitivity_config.get("interpretation", {})
+    return {
+        "p_value_threshold": _float_config(
+            sensitivity_config,
+            "p_value_threshold",
+            _float_config(mr_config, "p_value_threshold", fallback_p_value_threshold),
+        ),
+        "q_p_value_threshold": _float_config(
+            heterogeneity_config,
+            "q_p_value_threshold",
+            SIGNIFICANCE_THRESHOLD,
+        ),
+        "q_per_df_moderate_threshold": _float_config(
+            heterogeneity_config,
+            "q_per_df_moderate_threshold",
+            Q_PER_DF_MODERATE_THRESHOLD,
+        ),
+        "q_per_df_high_threshold": _float_config(
+            heterogeneity_config,
+            "q_per_df_high_threshold",
+            Q_PER_DF_HIGH_THRESHOLD,
+        ),
+        "egger_intercept_p_value_threshold": _float_config(
+            pleiotropy_config,
+            "egger_intercept_p_value_threshold",
+            SIGNIFICANCE_THRESHOLD,
+        ),
+        "require_outlier_analysis_for_high_strength": bool(
+            interpretation_config.get(
+                "require_outlier_analysis_for_high_strength",
+                True,
+            )
+        ),
+        "require_steiger_for_high_strength": bool(
+            interpretation_config.get("require_steiger_for_high_strength", True)
+        ),
+    }
+
+
+def _float_config(
+    config: dict[str, Any],
+    key: str,
+    default: float,
+) -> float:
+    value = config.get(key, default) if isinstance(config, dict) else default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default

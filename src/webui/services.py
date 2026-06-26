@@ -973,7 +973,10 @@ def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
             row for row in harmonized if row.get("harmonization_status") != "retained"
         ]
         result_details = [_mr_result_detail(row) for row in results]
-        sensitivity_summary = summarize_mr_sensitivity(result_details)
+        sensitivity_summary = summarize_mr_sensitivity(
+            result_details,
+            config=load_runtime_config(project_root),
+        )
         return {
             "run": {
                 **_row_dict(run),
