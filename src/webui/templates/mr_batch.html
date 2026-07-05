@@ -30,7 +30,13 @@
       </label>
       <label>
         Relation limit
-        <input type="number" name="limit" value="{{ limit }}" min="1" max="500">
+        <input id="relation-limit" type="hidden" name="limit" value="{{ limit }}">
+        <input
+          id="relation-limit-display"
+          type="text"
+          inputmode="numeric"
+          value="{% if limit <= 0 %}unlimited{% else %}{{ limit }}{% endif %}"
+        >
       </label>
       <label>
         Workers
@@ -40,23 +46,29 @@
         Dataset pair strategy
         <select name="dataset_pair_strategy">
           {% for value, label in dataset_pair_strategy_options %}
-            <option value="{{ value }}">{{ label }}</option>
+            <option value="{{ value }}" {% if dataset_pair_strategy == value %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
       </label>
       <label>
         Population preference
-        <input type="text" name="population" value="ALL">
+        <input type="text" name="population" value="{{ population }}" list="gwas-population-options">
+        <datalist id="gwas-population-options">
+          <option value="ALL"></option>
+          {% for option in population_options %}
+            <option value="{{ option }}"></option>
+          {% endfor %}
+        </datalist>
       </label>
     </div>
     <div class="form-row">
       <label>
         Candidate limit
-        <input type="number" name="max_candidates" min="0" max="100" value="">
+        <input type="number" name="max_candidates" min="0" max="100" value="{{ max_candidates }}">
       </label>
       <label>
         Max results per query
-        <input type="number" name="max_results_per_query" min="1" max="100" value="">
+        <input type="number" name="max_results_per_query" min="1" max="100" value="{{ max_results_per_query }}">
       </label>
     </div>
     <details class="advanced-options">
@@ -65,20 +77,24 @@
         <div class="form-row">
           <label>
             Max generated queries
-            <input type="number" name="max_generated_queries" min="0" max="20" value="">
+            <input type="number" name="max_generated_queries" min="0" max="20" value="{{ max_generated_queries }}">
           </label>
           <label>
             Query refinement rounds
-            <input type="number" name="max_refinement_rounds" min="0" max="10" value="">
+            <input type="number" name="max_refinement_rounds" min="0" max="10" value="{{ max_refinement_rounds }}">
           </label>
         </div>
         <label class="check-row">
-          <input type="checkbox" name="use_cache" checked>
+          <input type="checkbox" name="use_cache" {% if use_cache %}checked{% endif %}>
           Use OpenGWAS cache when available
         </label>
         <label class="check-row">
-          <input type="checkbox" name="run_methods">
+          <input type="checkbox" name="run_methods" {% if run_methods %}checked{% endif %}>
           Run MR methods after trait matching
+        </label>
+        <label class="check-row">
+          <input type="checkbox" name="allow_unnormalized_relations" {% if allow_unnormalized_relations %}checked{% endif %}>
+          Allow unnormalized relations into MR dataset selection
         </label>
       </div>
     </details>
@@ -93,13 +109,14 @@
   <section>
     <div class="section-title">
       <h2>Batch Result</h2>
-      <span class="status-pill compact">{{ batch_result.success_count }} succeeded · {{ batch_result.failed_count }} failed</span>
+      <span class="status-pill compact">{{ batch_result.success_count }} ok · {{ batch_result.failed_count }} failed</span>
     </div>
     <p class="meta">
       Scope: {{ batch_result.scope_relation_count }} relations ·
       ready {{ batch_result.ready_count }} ·
       skipped {{ batch_result.skipped_count }} ·
-      workers {{ batch_result.max_workers }}
+      workers {{ batch_result.max_workers }} ·
+      unnormalized {{ "allowed" if batch_result.allow_unnormalized_relations else "blocked" }}
     </p>
     {% if batch_result["items"] %}
       <table class="compact-table">
@@ -151,7 +168,7 @@
 <section>
   <div class="section-title">
     <h2>Current Scope</h2>
-    <a href="/relations{% if extraction_run_id %}?extraction_run_id={{ extraction_run_id }}&limit={{ limit }}{% endif %}">Open in Relations</a>
+    <a href="/relations{% if extraction_run_id %}?extraction_run_id={{ extraction_run_id }}{% if limit > 0 %}&limit={{ limit }}{% endif %}{% elif limit > 0 %}?limit={{ limit }}{% endif %}">Open in Relations</a>
   </div>
   {% if relations %}
     <table class="compact-table">
@@ -194,7 +211,33 @@
     if (!form) {
       return;
     }
+    var limitInput = document.getElementById("relation-limit");
+    var limitDisplay = document.getElementById("relation-limit-display");
+    function syncRelationLimit() {
+      if (!limitInput || !limitDisplay) {
+        return;
+      }
+      var value = limitDisplay.value.trim().toLowerCase();
+      if (!value || value === "0" || value === "unlimited") {
+        limitInput.value = "0";
+        return;
+      }
+      var parsed = parseInt(value, 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        limitInput.value = String(Math.min(parsed, 500));
+      }
+    }
+    if (limitDisplay) {
+      limitDisplay.addEventListener("input", syncRelationLimit);
+      limitDisplay.addEventListener("blur", function () {
+        syncRelationLimit();
+        if (limitInput && limitInput.value === "0") {
+          limitDisplay.value = "unlimited";
+        }
+      });
+    }
     form.addEventListener("submit", function () {
+      syncRelationLimit();
       var runningNotice = document.getElementById("mr-batch-running");
       var submitButton = document.getElementById("mr-batch-submit");
       if (runningNotice) {

@@ -182,13 +182,23 @@ def load_extraction_records(
     connection: sqlite3.Connection,
     *,
     literature_id: int | None = None,
+    literature_ids: list[int] | None = None,
 ) -> list[TextUnit]:
     """Load persisted literature sections as Stage 2 extraction text units."""
     where_clause = ""
     params: tuple[int, ...] = ()
     if literature_id is not None:
+        if literature_ids is not None:
+            raise ValueError("Use either literature_id or literature_ids, not both")
         where_clause = "WHERE literature_records.id = ?"
         params = (literature_id,)
+    elif literature_ids is not None:
+        selected_ids = [int(value) for value in literature_ids]
+        if not selected_ids:
+            return []
+        placeholders = ", ".join("?" for _ in selected_ids)
+        where_clause = f"WHERE literature_records.id IN ({placeholders})"
+        params = tuple(selected_ids)
 
     rows = connection.execute(
         f"""

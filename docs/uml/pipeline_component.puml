@@ -24,6 +24,7 @@ package "Pipeline Core" {
   component "Exposure-Outcome Extraction\nrelations, evidence,\nand effect signs" as Extraction
   component "Entity Normalization\ngrounding and\nnormalization runs" as Normalization
   component "MR Analysis\nGWAS matching,\npreparation, methods,\nand results" as MRAnalysis
+  component "Full Pipeline Runner\nserial orchestration\nand stage audit log" as FullPipelineRunner
   component "AI Assistance\nstructured review,\nquery generation,\nand pair selection" as AIAssistance
 }
 
@@ -45,6 +46,7 @@ Config -[hidden]down- LiteratureMining
 LiteratureMining -[hidden]down- Extraction
 Extraction -[hidden]down- Normalization
 Normalization -[hidden]down- MRAnalysis
+MRAnalysis -[hidden]down- FullPipelineRunner
 AIAssistance -[hidden]right- MRAnalysis
 SQLite -[hidden]down- Cache
 
@@ -53,12 +55,14 @@ Notebooks --> LiteratureMining : runs workflow
 Notebooks --> Extraction : runs workflow
 Notebooks --> Normalization : runs workflow
 Notebooks --> MRAnalysis : runs workflow
+Notebooks --> FullPipelineRunner : can run end-to-end workflow
 
 WebUI --> Config : displays / uses
 WebUI --> LiteratureMining : starts retrieval
 WebUI --> Extraction : starts extraction
 WebUI --> Normalization : starts normalization
 WebUI --> MRAnalysis : starts MR analysis
+WebUI --> FullPipelineRunner : starts full pipeline
 WebUI --> SQLite : displays stored results
 Datasette --> SQLite : browses tables
 
@@ -68,6 +72,11 @@ Extraction --> SQLite : reads sections\nstores relations and evidence
 Normalization --> SQLite : reads entities\nstores grounding results
 MRAnalysis --> SQLite : reads relations\nstores MR runs and results
 MRAnalysis --> OpenGWAS : searches datasets\nand summary data
+FullPipelineRunner --> LiteratureMining : literature stage
+FullPipelineRunner --> Extraction : extraction stage
+FullPipelineRunner --> Normalization : normalization stage
+FullPipelineRunner --> MRAnalysis : MR and evidence stages
+FullPipelineRunner --> SQLite : stores pipeline\nand stage runs
 
 AIAssistance --> AIProvider : structured AI calls
 AIAssistance --> Extraction : relation review\nand extraction tasks

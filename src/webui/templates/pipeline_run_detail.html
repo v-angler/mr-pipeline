@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block title %}Full Pipeline Run · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>Full Pipeline Run #{{ pipeline_run_id }}</h1>
+    {% if detail %}
+      <p>{{ detail.run.config.literature.query }}</p>
+    {% else %}
+      <p>Run not found</p>
+    {% endif %}
+  </div>
+  <div class="heading-actions">
+    <a class="button-link" href="/pipeline-runs">All full pipeline runs</a>
+  </div>
+</section>
+
+{% if detail %}
+  <section>
+    <div class="section-title">
+      <h2>Status</h2>
+      <span class="status-pill compact">{{ detail.run.status }}</span>
+    </div>
+    {% if detail.run.failure_message %}
+      <div class="notice error">{{ detail.run.failure_message }}</div>
+    {% endif %}
+    <div class="metrics-grid">
+      <div class="metric"><span>Literature</span><strong>{{ detail.run.summary.literature_records or 0 }}</strong></div>
+      <div class="metric"><span>Relations</span><strong>{{ detail.run.summary.relations or 0 }}</strong></div>
+      <div class="metric"><span>MR Ready</span><strong>{{ detail.run.summary.mr_ready or 0 }}</strong></div>
+      <div class="metric"><span>MR Completed</span><strong>{{ detail.run.summary.mr_success or 0 }}</strong></div>
+      <div class="metric"><span>MR Failed</span><strong>{{ detail.run.summary.mr_failed or 0 }}</strong></div>
+      <div class="metric"><span>Evidence Checks</span><strong>{{ detail.run.summary.evidence_context_completed or 0 }}</strong></div>
+    </div>
+  </section>
+
+  {% if detail.final_result %}
+    <section>
+      <div class="section-title">
+        <h2>Final Result</h2>
+        <span class="status-pill compact">{{ detail.final_result.status }}</span>
+      </div>
+      <p>{{ detail.final_result.message }}</p>
+    </section>
+  {% endif %}
+
+  {% if detail.mr_batch_items %}
+    <section>
+      <div class="section-title"><h2>MR Attempts</h2></div>
+      <table class="compact-table">
+        <thead>
+          <tr>
+            <th>Relation</th>
+            <th>Exposure</th>
+            <th>Outcome</th>
+            <th>Batch</th>
+            <th>Workflow</th>
+            <th>MR Run</th>
+            <th>Failure</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in detail.mr_batch_items %}
+            <tr>
+              <td>{{ item.relation_id }}</td>
+              <td>{{ item.exposure_text }}</td>
+              <td>{{ item.outcome_text }}</td>
+              <td><span class="status-pill compact">{{ item.status }}</span></td>
+              <td>{{ item.workflow_status or "" }}</td>
+              <td>
+                {% if item.mr_run_id %}
+                  <a href="/mr-runs/{{ item.mr_run_id }}">#{{ item.mr_run_id }}</a>
+                {% endif %}
+              </td>
+              <td>
+                {% if item.failure_reason %}
+                  {{ item.failure_reason }}{% if item.failure_message %}: {{ item.failure_message }}{% endif %}
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  {% endif %}
+
+  {% if detail.evidence_context_batch and detail.evidence_context_batch.skipped %}
+    <section>
+      <div class="section-title">
+        <h2>Evidence Context</h2>
+        <span class="status-pill compact">skipped</span>
+      </div>
+      <p>{{ detail.evidence_context_batch.reason }}</p>
+    </section>
+  {% endif %}
+
+  <section>
+    <div class="section-title"><h2>Stages</h2></div>
+    {% if detail.stages %}
+      <table class="compact-table">
+        <thead>
+          <tr>
+            <th>Order</th>
+            <th>Stage</th>
+            <th>Status</th>
+            <th>Started</th>
+            <th>Finished</th>
+            <th>Failure</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for stage in detail.stages %}
+            <tr>
+              <td>{{ stage.stage_order }}</td>
+              <td>{{ stage.stage_name }}</td>
+              <td><span class="status-pill compact">{{ stage.status }}</span></td>
+              <td>{{ stage.started_at or "" }}</td>
+              <td>{{ stage.finished_at or "" }}</td>
+              <td>{{ stage.failure_message or "" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No stage records have been created yet.</p>
+    {% endif %}
+  </section>
+
+  {% if detail.stages %}
+    <section>
+      <div class="section-title"><h2>Stage Outputs</h2></div>
+      {% for stage in detail.stages %}
+        <details class="advanced-options">
+          <summary>{{ stage.stage_order }} · {{ stage.stage_name }} · {{ stage.status }}</summary>
+          <div class="advanced-options-body">
+            <h3>Input</h3>
+            <pre>{{ stage.input }}</pre>
+            <h3>Output</h3>
+            <pre>{{ stage.output }}</pre>
+          </div>
+        </details>
+      {% endfor %}
+    </section>
+  {% endif %}
+
+  {% if detail.run.status in ["created", "running"] %}
+    <script>setTimeout(function () { window.location.reload(); }, 15000);</script>
+  {% endif %}
+{% else %}
+  <section>
+    <p class="empty">Pipeline run {{ pipeline_run_id }} does not exist.</p>
+  </section>
+{% endif %}
+{% endblock %}

@@ -68,6 +68,8 @@ def test_webui_app_registers_expected_routes(tmp_path):
     assert "/database" in route_paths
     assert "/mr-runs/{run_id}/evidence-context" in route_paths
     assert "/evidence-context-batch" in route_paths
+    assert "/pipeline-runs" in route_paths
+    assert "/pipeline-runs/{pipeline_run_id}" in route_paths
     assert app.state.project_root == tmp_path
 
 
@@ -109,6 +111,7 @@ def test_webui_primary_pages_render(tmp_path):
                 "/normalization",
                 "/mr-analysis",
                 "/mr-batch",
+                "/pipeline-runs",
                 "/runs",
                 "/relations",
                 "/database",
@@ -291,6 +294,426 @@ def test_evidence_context_batch_page_and_submit_queue_background_work(
     asyncio.run(request_pages())
 
 
+def test_full_pipeline_page_and_submit_queue_background_work(tmp_path, monkeypatch):
+    _write_config(tmp_path)
+    queued_tasks = []
+    monkeypatch.setattr(
+        webui_services,
+        "pipeline_runs_page_data",
+        lambda project_root: {
+            "literature_query": "",
+            "literature_max_records": 5,
+            "extraction_method_type": "rule_based",
+            "extraction_min_confidence": 0.5,
+            "extraction_use_default_terms": True,
+            "extraction_exposure_terms": "",
+            "extraction_outcome_terms": "",
+            "normalize_entities": True,
+            "normalization_method_type": "ai_gilda",
+            "normalization_max_workers": 16,
+            "mr_limit": 20,
+            "allow_unnormalized_relations": False,
+            "dataset_pair_strategy": "ai_best_match",
+            "dataset_pair_strategy_options": [("ai_best_match", "AI best match")],
+            "population": "ALL",
+            "population_options": [],
+            "max_generated_queries": 5,
+            "max_refinement_rounds": 3,
+            "max_candidates": 20,
+            "max_results_per_query": 20,
+            "use_cache": True,
+            "run_methods": True,
+            "run_evidence_context": True,
+            "evidence_context_limit": 5,
+            "recent_pipeline_runs": [],
+        },
+    )
+    def fake_start_full_pipeline_run(project_root: Path, **kwargs):
+        assert kwargs["allow_unnormalized_relations"] is True
+        return {
+            "pipeline_run_id": 31,
+            "status": "created",
+        }
+
+    monkeypatch.setattr(
+        webui_services,
+        "start_full_pipeline_run",
+        fake_start_full_pipeline_run,
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "start_background_task",
+        lambda function, *args, **kwargs: queued_tasks.append(
+            (function, args, kwargs)
+        ),
+    )
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_pages():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            page = await client.get("/pipeline-runs")
+            assert page.status_code == 200
+            assert "Full Pipeline" in page.text
+            assert 'action="/pipeline-runs/run"' in page.text
+            assert "Start full pipeline" in page.text
+            assert 'name="max_candidates" min="0" max="100" value="20"' in page.text
+            assert "Allow unnormalized relations into MR dataset selection" in page.text
+            assert (
+                'name="max_results_per_query" min="1" max="100" value="20"'
+                in page.text
+            )
+
+            response = await client.post(
+                "/pipeline-runs/run",
+                data={
+                    "literature_query": "phosphorus bone mineral density",
+                    "literature_max_records": "5",
+                    "extraction_method_type": "rule_based",
+                    "extraction_min_confidence": "0.5",
+                    "extraction_use_default_terms": "on",
+                    "normalize_entities": "on",
+                    "normalization_method_type": "ai_gilda",
+                    "normalization_max_workers": "16",
+                    "mr_limit": "25",
+                    "allow_unnormalized_relations": "on",
+                    "dataset_pair_strategy": "ai_best_match",
+                    "population": "ALL",
+                    "max_generated_queries": "5",
+                    "max_refinement_rounds": "3",
+                    "use_cache": "on",
+                    "run_methods": "on",
+                    "run_evidence_context": "on",
+                    "evidence_context_limit": "10",
+                },
+                follow_redirects=False,
+            )
+            assert response.status_code == 303
+            assert response.headers["location"].startswith(
+                "/pipeline-runs/31?message="
+            )
+            assert queued_tasks == [
+                (
+                    webui_services.complete_full_pipeline_run,
+                    (tmp_path, 31),
+                    {},
+                )
+            ]
+
+    asyncio.run(request_pages())
+
+
+def test_full_pipeline_detail_page_renders_stage_history(tmp_path, monkeypatch):
+    _write_config(tmp_path)
+    monkeypatch.setattr(
+        webui_services,
+        "full_pipeline_run_detail",
+        lambda project_root, pipeline_run_id: {
+            "run": {
+                "id": pipeline_run_id,
+                "status": "running",
+                "config": {
+                    "literature": {"query": "phosphorus bone mineral density"}
+                },
+                "summary": {"literature_records": 2, "relations": 4},
+                "failure_message": None,
+            },
+            "stages": [
+                {
+                    "stage_order": 1,
+                    "stage_name": "literature_retrieval",
+                    "status": "completed",
+                    "input": {"query": "phosphorus bone mineral density"},
+                    "output": {"record_count": 2},
+                    "failure_message": None,
+                    "started_at": "2026-06-26T00:00:00+00:00",
+                    "finished_at": "2026-06-26T00:00:01+00:00",
+                },
+                {
+                    "stage_order": 2,
+                    "stage_name": "extraction",
+                    "status": "running",
+                    "input": {},
+                    "output": {},
+                    "failure_message": None,
+                    "started_at": "2026-06-26T00:00:02+00:00",
+                    "finished_at": None,
+                },
+            ],
+        },
+    )
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get("/pipeline-runs/31")
+            assert response.status_code == 200
+            assert "Full Pipeline Run #31" in response.text
+            assert "literature_retrieval" in response.text
+            assert "extraction" in response.text
+            assert "window.location.reload" in response.text
+
+    asyncio.run(request_page())
+
+
+def test_full_pipeline_page_uses_conservative_defaults(tmp_path):
+    _write_config(tmp_path)
+
+    data = webui_services.pipeline_runs_page_data(tmp_path)
+
+    assert data["literature_max_records"] == 5
+    assert data["mr_limit"] == 20
+    assert data["evidence_context_limit"] == 5
+    assert data["max_candidates"] == 20
+    assert data["max_results_per_query"] == 20
+    assert data["allow_unnormalized_relations"] is False
+    assert data["normalize_entities"] is True
+    assert data["run_methods"] is True
+    assert data["run_evidence_context"] is True
+
+
+def test_full_pipeline_service_runs_serial_stages_with_audit_log(
+    tmp_path,
+    monkeypatch,
+):
+    _write_config(tmp_path)
+    calls = []
+
+    def fake_retrieve(project_root: Path, **kwargs):
+        calls.append(("literature_retrieval", kwargs))
+        return {
+            "query": kwargs["query"],
+            "record_count": 2,
+            "literature_ids": [11, 12],
+            "saved": True,
+            "records": [],
+        }
+
+    def fake_extraction(project_root: Path, **kwargs):
+        calls.append(("extraction", kwargs))
+        assert kwargs["literature_ids"] == [11, 12]
+        return {
+            "run_id": 8,
+            "status": "completed",
+            "entity_count": 4,
+            "relation_count": 2,
+            "evidence_count": 2,
+            "normalization_count": 0,
+        }
+
+    def fake_normalization(project_root: Path, **kwargs):
+        calls.append(("normalization", kwargs))
+        assert kwargs["extraction_run_id"] == 8
+        return {
+            "extraction_run_id": 8,
+            "method_type": "ai_gilda",
+            "normalization_count": 4,
+        }
+
+    def fake_relations(project_root: Path, **kwargs):
+        calls.append(("mr_ready_filtering", kwargs))
+        assert kwargs["extraction_run_id"] == 8
+        assert kwargs["allow_unnormalized_relations"] is True
+        return [
+            {"id": 101, "mr_readiness": "ready"},
+            {"id": 102, "mr_readiness": "not_ready"},
+        ]
+
+    def fake_mr_batch(project_root: Path, **kwargs):
+        calls.append(("mr_batch", kwargs))
+        assert kwargs["max_workers"] == 1
+        assert kwargs["allow_unnormalized_relations"] is True
+        return {
+            "success_count": 1,
+            "failed_count": 0,
+            "items": [
+                {
+                    "relation_id": 101,
+                    "status": "success",
+                    "workflow_status": "completed",
+                    "mr_run_id": 57,
+                }
+            ],
+        }
+
+    def fake_start_evidence(project_root: Path, run_id: int):
+        calls.append(("start_evidence_context", {"run_id": run_id}))
+        return {"check_id": 6, "status": "running", "started": True}
+
+    def fake_complete_evidence(project_root: Path, check_id: int):
+        calls.append(("complete_evidence_context", {"check_id": check_id}))
+        return {"check_id": check_id, "status": "completed", "item_count": 3}
+
+    monkeypatch.setattr(
+        webui_services,
+        "retrieve_literature_from_form",
+        fake_retrieve,
+    )
+    monkeypatch.setattr(webui_services, "run_database_extraction", fake_extraction)
+    monkeypatch.setattr(webui_services, "run_entity_normalization", fake_normalization)
+    monkeypatch.setattr(webui_services, "list_relations", fake_relations)
+    monkeypatch.setattr(webui_services, "run_mr_batch_from_relations", fake_mr_batch)
+    monkeypatch.setattr(
+        webui_services,
+        "start_mr_evidence_context",
+        fake_start_evidence,
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "complete_mr_evidence_context_check",
+        fake_complete_evidence,
+    )
+
+    created = webui_services.start_full_pipeline_run(
+        tmp_path,
+        literature_query="phosphorus bone mineral density",
+        literature_max_records=2,
+        normalize_entities=True,
+        normalization_method_type="ai_gilda",
+        allow_unnormalized_relations=True,
+        run_methods=True,
+        run_evidence_context=True,
+    )
+    completed = webui_services.complete_full_pipeline_run(
+        tmp_path,
+        int(created["pipeline_run_id"]),
+    )
+    detail = webui_services.full_pipeline_run_detail(
+        tmp_path,
+        int(created["pipeline_run_id"]),
+    )
+
+    assert completed["status"] == "completed"
+    assert completed["summary"]["literature_records"] == 2
+    assert completed["summary"]["relations"] == 2
+    assert completed["summary"]["mr_ready"] == 1
+    assert completed["summary"]["mr_success"] == 1
+    assert completed["summary"]["evidence_context_completed"] == 1
+    assert detail is not None
+    assert [stage["stage_name"] for stage in detail["stages"]] == [
+        "literature_retrieval",
+        "extraction",
+        "normalization",
+        "mr_ready_filtering",
+        "mr_batch",
+        "evidence_context_batch",
+        "final_summary",
+    ]
+    assert [call[0] for call in calls] == [
+        "literature_retrieval",
+        "extraction",
+        "normalization",
+        "mr_ready_filtering",
+        "mr_batch",
+        "start_evidence_context",
+        "complete_evidence_context",
+    ]
+
+
+def test_full_pipeline_counts_failed_mr_workflow_as_failed(
+    tmp_path,
+    monkeypatch,
+):
+    _write_config(tmp_path)
+
+    monkeypatch.setattr(
+        webui_services,
+        "retrieve_literature_from_form",
+        lambda project_root, **kwargs: {
+            "query": kwargs["query"],
+            "record_count": 1,
+            "literature_ids": [11],
+            "saved": True,
+            "records": [],
+        },
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "run_database_extraction",
+        lambda project_root, **kwargs: {
+            "run_id": 8,
+            "status": "completed",
+            "entity_count": 2,
+            "relation_count": 1,
+            "evidence_count": 1,
+            "normalization_count": 0,
+        },
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "run_entity_normalization",
+        lambda project_root, **kwargs: {
+            "extraction_run_id": 8,
+            "method_type": "ai_gilda",
+            "normalization_count": 2,
+        },
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "list_relations",
+        lambda project_root, **kwargs: [{"id": 101, "mr_readiness": "ready"}],
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "run_mr_batch_from_relations",
+        lambda project_root, **kwargs: {
+            "success_count": 1,
+            "failed_count": 0,
+            "items": [
+                {
+                    "relation_id": 101,
+                    "exposure_text": "APOE4",
+                    "outcome_text": "glucose metabolism",
+                    "status": "success",
+                    "workflow_status": "failed",
+                    "mr_run_id": 66,
+                    "failure_reason": "missing_trait_candidates",
+                    "failure_message": "Both exposure and outcome GWAS datasets are required.",
+                }
+            ],
+        },
+    )
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("Evidence Context should not run without completed MR runs")
+
+    monkeypatch.setattr(webui_services, "start_mr_evidence_context", fail_if_called)
+
+    created = webui_services.start_full_pipeline_run(
+        tmp_path,
+        literature_query="Alzheimer's disease",
+        literature_max_records=1,
+        normalize_entities=True,
+        normalization_method_type="ai_gilda",
+        run_methods=True,
+        run_evidence_context=True,
+    )
+    completed = webui_services.complete_full_pipeline_run(
+        tmp_path,
+        int(created["pipeline_run_id"]),
+    )
+    detail = webui_services.full_pipeline_run_detail(
+        tmp_path,
+        int(created["pipeline_run_id"]),
+    )
+
+    assert completed["status"] == "completed"
+    assert completed["summary"]["mr_success"] == 0
+    assert completed["summary"]["mr_failed"] == 1
+    assert detail is not None
+    assert detail["run"]["summary"]["mr_success"] == 0
+    assert detail["run"]["summary"]["mr_failed"] == 1
+    assert detail["final_result"]["status"] == "unavailable"
+    assert detail["mr_batch_items"][0]["status"] == "failed"
+    assert detail["evidence_context_batch"]["skipped"] is True
+    assert detail["evidence_context_batch"]["reason"] == "no completed MR runs"
+
+
 def test_mr_readiness_rejects_obvious_intervention_or_non_trait_phrases():
     relation = {
         "exposure_text": "sevelamer",
@@ -303,6 +726,79 @@ def test_mr_readiness_rejects_obvious_intervention_or_non_trait_phrases():
 
     assert "exposure looks intervention/drug-like; run manually" in reasons
     assert "outcome is not a concise MR trait" in reasons
+
+
+def test_mr_readiness_can_allow_missing_normalization():
+    relation = {
+        "exposure_text": "Gut microbiota",
+        "outcome_text": "serum urate",
+        "exposure_normalized_name": "",
+        "outcome_normalized_name": "",
+    }
+
+    strict_reasons = webui_services._mr_readiness_reasons(relation)
+    relaxed_reasons = webui_services._mr_readiness_reasons(
+        relation,
+        allow_unnormalized_relations=True,
+    )
+
+    assert "missing exposure normalization" in strict_reasons
+    assert "missing outcome normalization" in strict_reasons
+    assert relaxed_reasons == []
+
+
+def test_list_relations_can_allow_unnormalized_relations(tmp_path):
+    relation_id = _write_relation_database(tmp_path)
+
+    strict = webui_services.list_relations(tmp_path)
+    relaxed = webui_services.list_relations(
+        tmp_path,
+        allow_unnormalized_relations=True,
+    )
+
+    assert strict[0]["id"] == relation_id
+    assert strict[0]["mr_readiness"] == "not_ready"
+    assert "missing exposure normalization" in strict[0]["mr_readiness_reasons"]
+    assert relaxed[0]["id"] == relation_id
+    assert relaxed[0]["mr_readiness"] == "ready"
+    assert relaxed[0]["mr_readiness_reasons"] == []
+
+
+def test_list_relations_zero_limit_is_unbounded(tmp_path):
+    relation_id = _write_relation_database(tmp_path)
+    connection = sqlite3.connect(tmp_path / "data/pipeline.db")
+    try:
+        connection.execute(
+            """
+            INSERT INTO exposure_outcome_relations (
+                extraction_run_id,
+                exposure_entity_id,
+                outcome_entity_id,
+                confidence,
+                effect_sign,
+                status
+            )
+            SELECT
+                extraction_run_id,
+                exposure_entity_id,
+                outcome_entity_id,
+                confidence,
+                effect_sign,
+                status
+            FROM exposure_outcome_relations
+            WHERE id = ?
+            """,
+            (relation_id,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    limited = webui_services.list_relations(tmp_path, limit=1)
+    unbounded = webui_services.list_relations(tmp_path, limit=0)
+
+    assert len(limited) == 1
+    assert len(unbounded) == 2
 
 
 def test_webui_extraction_page_offers_ai_method(tmp_path):
@@ -573,7 +1069,11 @@ def test_webui_mr_analysis_form_keeps_advanced_fields_blank(tmp_path):
             assert 'placeholder="EUR"' not in response.text
             assert (
                 'name="max_candidates" min="0" max="100" value="20"'
-                not in response.text
+                in response.text
+            )
+            assert (
+                'name="max_results_per_query" min="1" max="100" value="20"'
+                in response.text
             )
             assert 'name="population" value="ALL"' in response.text
             assert 'list="gwas-population-options"' in response.text
@@ -759,6 +1259,47 @@ def test_webui_mr_batch_filters_ready_relations_and_records_failures(
     assert result["max_workers"] == 2
 
 
+def test_webui_mr_batch_counts_failed_workflow_as_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        webui_services,
+        "list_relations",
+        lambda project_root, **kwargs: [
+            {
+                "id": 1,
+                "exposure_text": "APOE4",
+                "outcome_text": "glucose metabolism",
+                "mr_readiness": "ready",
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "run_mr_analysis_from_form",
+        lambda project_root, **kwargs: {
+            "status": "failed",
+            "mr_run_id": 66,
+            "failure_reason": "missing_trait_candidates",
+            "failure_message": "Both exposure and outcome GWAS datasets are required.",
+        },
+    )
+
+    result = webui_services.run_mr_batch_from_relations(
+        tmp_path,
+        extraction_run_id=7,
+        limit=50,
+        run_methods=True,
+        max_workers=1,
+    )
+
+    assert result["success_count"] == 0
+    assert result["failed_count"] == 1
+    assert result["workflow_completed_count"] == 0
+    assert result["workflow_failed_count"] == 1
+    assert result["items"][0]["status"] == "failed"
+    assert result["items"][0]["workflow_status"] == "failed"
+    assert result["items"][0]["mr_run_id"] == 66
+
+
 def test_webui_mr_batch_submit_renders_summary(tmp_path, monkeypatch):
     _write_config(tmp_path)
     app = create_app(project_root=tmp_path, start_datasette=False)
@@ -771,12 +1312,18 @@ def test_webui_mr_batch_submit_renders_summary(tmp_path, monkeypatch):
         assert kwargs["use_cache"] is True
         assert kwargs["run_methods"] is True
         assert kwargs["max_workers"] == 3
+        assert kwargs["allow_unnormalized_relations"] is True
+        assert kwargs["max_generated_queries"] == 5
+        assert kwargs["max_refinement_rounds"] == 3
+        assert kwargs["max_candidates"] == 20
+        assert kwargs["max_results_per_query"] == 20
         return {
             "scope_relation_count": 2,
             "ready_count": 2,
             "skipped_count": 0,
             "success_count": 1,
             "failed_count": 1,
+            "allow_unnormalized_relations": True,
             "max_workers": 3,
             "items": [
                 {
@@ -819,9 +1366,14 @@ def test_webui_mr_batch_submit_renders_summary(tmp_path, monkeypatch):
                     "limit": "25",
                     "dataset_pair_strategy": "ai_best_match",
                     "population": "ALL",
+                    "max_generated_queries": "5",
+                    "max_refinement_rounds": "3",
+                    "max_candidates": "20",
+                    "max_results_per_query": "20",
                     "max_workers": "3",
                     "use_cache": "on",
                     "run_methods": "on",
+                    "allow_unnormalized_relations": "on",
                 },
             )
             assert response.status_code == 200
@@ -829,6 +1381,7 @@ def test_webui_mr_batch_submit_renders_summary(tmp_path, monkeypatch):
                 response.text
             )
             assert "Batch Result" in response.text
+            assert "unnormalized allowed" in response.text
             assert "/mr-runs/99" in response.text
             assert "network unavailable" in response.text
 
@@ -850,7 +1403,24 @@ def test_webui_mr_batch_page_renders_scope_and_controls(tmp_path):
             assert "MR Batch" in response.text
             assert 'action="/mr-batch/run"' in response.text
             assert "Run MR for ready relations" in response.text
+            assert 'type="hidden" name="limit" value="0"' in response.text
+            assert 'id="relation-limit-display"' in response.text
+            assert 'value="unlimited"' in response.text
+            assert "0 = unlimited" not in response.text
             assert 'name="max_workers" value="4"' in response.text
+            assert 'name="max_candidates" min="0" max="100" value="20"' in (
+                response.text
+            )
+            assert (
+                'name="max_results_per_query" min="1" max="100" value="20"'
+                in response.text
+            )
+            assert 'name="max_generated_queries" min="0" max="20" value="5"' in (
+                response.text
+            )
+            assert 'name="max_refinement_rounds" min="0" max="10" value="3"' in (
+                response.text
+            )
             assert "Gut microbiota" in response.text
             assert "serum urate" in response.text
             assert "ready" in response.text

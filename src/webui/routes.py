@@ -477,8 +477,11 @@ async def relations(
 async def mr_batch_form(
     request: Request,
     extraction_run_id: int | None = Query(None),
-    limit: int = Query(100, ge=1, le=500),
+    limit: int = Query(services.DEFAULT_MR_BATCH_RELATION_LIMIT, ge=0, le=500),
     max_workers: int = Query(services.DEFAULT_MR_BATCH_WORKERS, ge=1, le=32),
+    allow_unnormalized_relations: bool = Query(
+        services.DEFAULT_ALLOW_UNNORMALIZED_RELATIONS
+    ),
     message: str | None = None,
     error: str | None = None,
 ) -> HTMLResponse:
@@ -488,6 +491,7 @@ async def mr_batch_form(
         extraction_run_id=extraction_run_id,
         limit=limit,
         max_workers=max_workers,
+        allow_unnormalized_relations=allow_unnormalized_relations,
         extra={"message": message, "error": error},
     )
 
@@ -496,7 +500,7 @@ async def mr_batch_form(
 async def mr_batch_submit(
     request: Request,
     extraction_run_id: str = Form(""),
-    limit: int = Form(100),
+    limit: int = Form(services.DEFAULT_MR_BATCH_RELATION_LIMIT),
     dataset_pair_strategy: str = Form("ai_best_match"),
     population: str = Form(""),
     max_generated_queries: str = Form(""),
@@ -504,11 +508,24 @@ async def mr_batch_submit(
     max_candidates: str = Form(""),
     max_results_per_query: str = Form(""),
     max_workers: int = Form(services.DEFAULT_MR_BATCH_WORKERS),
+    allow_unnormalized_relations: bool = Form(
+        services.DEFAULT_ALLOW_UNNORMALIZED_RELATIONS
+    ),
     use_cache: bool = Form(False),
     run_methods: bool = Form(False),
 ) -> HTMLResponse:
     """Run MR analysis for MR-ready relations in the current scope."""
     parsed_extraction_run_id = _optional_int_form(extraction_run_id)
+    form_values = {
+        "dataset_pair_strategy": dataset_pair_strategy,
+        "population": population,
+        "max_generated_queries": max_generated_queries,
+        "max_refinement_rounds": max_refinement_rounds,
+        "max_candidates": max_candidates,
+        "max_results_per_query": max_results_per_query,
+        "use_cache": use_cache,
+        "run_methods": run_methods,
+    }
     try:
         batch_result = services.run_mr_batch_from_relations(
             _project_root(request),
@@ -520,6 +537,7 @@ async def mr_batch_submit(
             max_refinement_rounds=_optional_int_form(max_refinement_rounds),
             max_candidates=_optional_int_form(max_candidates),
             max_results_per_query=_optional_int_form(max_results_per_query),
+            allow_unnormalized_relations=allow_unnormalized_relations,
             use_cache=use_cache,
             run_methods=run_methods,
             max_workers=max_workers,
@@ -535,9 +553,11 @@ async def mr_batch_submit(
             extraction_run_id=parsed_extraction_run_id,
             limit=limit,
             max_workers=max_workers,
+            allow_unnormalized_relations=allow_unnormalized_relations,
             extra={
                 "message": message,
                 "batch_result": batch_result,
+                **form_values,
             },
         )
     except Exception as error:
@@ -546,8 +566,10 @@ async def mr_batch_submit(
             extraction_run_id=parsed_extraction_run_id,
             limit=limit,
             max_workers=max_workers,
+            allow_unnormalized_relations=allow_unnormalized_relations,
             extra={
                 "error": str(error),
+                **form_values,
             },
         )
 
@@ -607,6 +629,123 @@ async def evidence_context_batch_submit(
             max_workers=max_workers,
             error=str(error),
         )
+
+
+@router.get("/pipeline-runs", response_class=HTMLResponse)
+async def pipeline_runs(
+    request: Request,
+    message: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
+    """Render full-pipeline run controls."""
+    return _render(
+        request,
+        "pipeline_runs.html",
+        {
+            **services.pipeline_runs_page_data(_project_root(request)),
+            "message": message,
+            "error": error,
+        },
+    )
+
+
+@router.post("/pipeline-runs/run")
+async def pipeline_run_submit(
+    request: Request,
+    literature_query: str = Form(...),
+    literature_max_records: int = Form(
+        services.DEFAULT_PIPELINE_LITERATURE_MAX_RECORDS
+    ),
+    extraction_method_type: str = Form("rule_based"),
+    extraction_min_confidence: float = Form(0.5),
+    extraction_use_default_terms: bool = Form(False),
+    extraction_exposure_terms: str = Form(""),
+    extraction_outcome_terms: str = Form(""),
+    normalize_entities: bool = Form(False),
+    normalization_method_type: str = Form("ai_gilda"),
+    normalization_max_workers: int = Form(16),
+    mr_limit: int = Form(services.DEFAULT_PIPELINE_MR_LIMIT),
+    allow_unnormalized_relations: bool = Form(
+        services.DEFAULT_ALLOW_UNNORMALIZED_RELATIONS
+    ),
+    dataset_pair_strategy: str = Form("ai_best_match"),
+    population: str = Form(""),
+    max_generated_queries: str = Form(""),
+    max_refinement_rounds: str = Form(""),
+    max_candidates: str = Form(str(services.DEFAULT_PIPELINE_MAX_CANDIDATES)),
+    max_results_per_query: str = Form(
+        str(services.DEFAULT_PIPELINE_MAX_RESULTS_PER_QUERY)
+    ),
+    use_cache: bool = Form(False),
+    run_methods: bool = Form(False),
+    run_evidence_context: bool = Form(False),
+    evidence_context_limit: int = Form(
+        services.DEFAULT_PIPELINE_EVIDENCE_CONTEXT_LIMIT
+    ),
+) -> RedirectResponse:
+    """Create a full-pipeline run and queue background execution."""
+    try:
+        root = _project_root(request)
+        result = services.start_full_pipeline_run(
+            root,
+            literature_query=literature_query,
+            literature_max_records=literature_max_records,
+            extraction_method_type=extraction_method_type,
+            extraction_min_confidence=extraction_min_confidence,
+            extraction_use_default_terms=extraction_use_default_terms,
+            extraction_exposure_terms=extraction_exposure_terms,
+            extraction_outcome_terms=extraction_outcome_terms,
+            normalize_entities=normalize_entities,
+            normalization_method_type=normalization_method_type,
+            normalization_max_workers=normalization_max_workers,
+            mr_limit=mr_limit,
+            allow_unnormalized_relations=allow_unnormalized_relations,
+            dataset_pair_strategy=dataset_pair_strategy,
+            population=population,
+            max_generated_queries=_optional_int_form(max_generated_queries),
+            max_refinement_rounds=_optional_int_form(max_refinement_rounds),
+            max_candidates=_optional_int_form(max_candidates),
+            max_results_per_query=_optional_int_form(max_results_per_query),
+            use_cache=use_cache,
+            run_methods=run_methods,
+            run_evidence_context=run_evidence_context,
+            evidence_context_limit=evidence_context_limit,
+        )
+        pipeline_run_id = int(result["pipeline_run_id"])
+        services.start_background_task(
+            services.complete_full_pipeline_run,
+            root,
+            pipeline_run_id,
+        )
+        return _redirect(
+            f"/pipeline-runs/{pipeline_run_id}",
+            message=f"Full pipeline run #{pipeline_run_id} started.",
+        )
+    except Exception as error:
+        return _redirect("/pipeline-runs", error=str(error))
+
+
+@router.get("/pipeline-runs/{pipeline_run_id}", response_class=HTMLResponse)
+async def pipeline_run_detail(
+    request: Request,
+    pipeline_run_id: int,
+    message: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
+    """Render one full-pipeline run and its stage history."""
+    return _render(
+        request,
+        "pipeline_run_detail.html",
+        {
+            "detail": services.full_pipeline_run_detail(
+                _project_root(request),
+                pipeline_run_id,
+            ),
+            "pipeline_run_id": pipeline_run_id,
+            "message": message,
+            "error": error,
+        },
+    )
 
 
 @router.get("/database", response_class=HTMLResponse)
@@ -714,8 +853,8 @@ def _render_mr_analysis(
         "max_refinement_rounds": runtime_config.get("gwas", {})
         .get("trait_search", {})
         .get("max_refinement_rounds", 3),
-        "max_candidates": "",
-        "max_results_per_query": "",
+        "max_candidates": services.DEFAULT_PIPELINE_MAX_CANDIDATES,
+        "max_results_per_query": services.DEFAULT_PIPELINE_MAX_RESULTS_PER_QUERY,
         "use_cache": True,
         "persist_mr_run": relation_id is not None,
         "run_methods": True,
@@ -732,19 +871,38 @@ def _render_mr_batch(
     extraction_run_id: int | None,
     limit: int,
     max_workers: int,
+    allow_unnormalized_relations: bool = services.DEFAULT_ALLOW_UNNORMALIZED_RELATIONS,
     extra: dict[str, Any] | None = None,
 ) -> HTMLResponse:
     root = _project_root(request)
+    runtime_config = services.load_runtime_config(root)
     context = {
         "extraction_run_id": extraction_run_id,
         "limit": limit,
         "max_workers": max_workers,
+        "allow_unnormalized_relations": allow_unnormalized_relations,
         "extraction_runs": services.list_extraction_runs(root, limit=100),
+        "dataset_pair_strategy": runtime_config.get("mr", {}).get(
+            "dataset_pair_strategy", "ai_best_match"
+        ),
         "dataset_pair_strategy_options": services.MR_DATASET_PAIR_STRATEGY_OPTIONS,
+        "population": "ALL",
+        "population_options": services.list_gwas_population_options(root),
+        "max_generated_queries": runtime_config.get("gwas", {})
+        .get("trait_search", {})
+        .get("max_generated_queries", 5),
+        "max_refinement_rounds": runtime_config.get("gwas", {})
+        .get("trait_search", {})
+        .get("max_refinement_rounds", 3),
+        "max_candidates": services.DEFAULT_PIPELINE_MAX_CANDIDATES,
+        "max_results_per_query": services.DEFAULT_PIPELINE_MAX_RESULTS_PER_QUERY,
+        "use_cache": True,
+        "run_methods": False,
         "relations": services.list_relations(
             root,
             extraction_run_id=extraction_run_id,
             limit=limit,
+            allow_unnormalized_relations=allow_unnormalized_relations,
         ),
     }
     if extra:
@@ -793,6 +951,7 @@ def _render(
                     ("/mr-analysis", "MR Analysis"),
                     ("/mr-batch", "MR Batch"),
                     ("/evidence-context-batch", "Evidence Context Batch"),
+                    ("/pipeline-runs", "Full Pipeline"),
                 ],
             },
             {

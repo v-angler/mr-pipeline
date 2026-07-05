@@ -43,6 +43,9 @@ MR pipeline.
 - `uml/mr_evidence_context_activity.puml`: activity diagram for classifying
   completed MR results against prior MR, RCT, review, and source-observation
   evidence.
+- `uml/full_pipeline_runner_activity.puml`: activity diagram for the serial
+  Full Pipeline Runner, including stage audit logging and failure short-circuit
+  behavior.
 - `uml/webui_component.puml`: component diagram for the local FastAPI/Jinja2/HTMX
   pipeline workbench.
 - `uml/pipeline_database_er.puml`: Crow's Foot ER diagram for the planned

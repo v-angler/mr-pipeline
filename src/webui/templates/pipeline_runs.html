@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+{% block title %}Full Pipeline · MR Pipeline{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <h1>Full Pipeline</h1>
+    <p>Serial orchestration from literature retrieval to evidence context checks</p>
+  </div>
+  <div class="heading-actions">
+    <a class="button-link" href="/runs">Workflow runs</a>
+  </div>
+</section>
+
+<section>
+  <form id="pipeline-run-form" class="tool-form" method="post" action="/pipeline-runs/run">
+    <div class="section-title">
+      <h2>Input Literature</h2>
+      <span class="status-pill muted compact">serial runner</span>
+    </div>
+    <div class="form-row">
+      <label>
+        PubMed query
+        <input type="text" name="literature_query" value="{{ literature_query }}" required>
+      </label>
+      <label>
+        Max records
+        <input type="number" name="literature_max_records" value="{{ literature_max_records }}" min="1" max="500">
+      </label>
+    </div>
+
+    <div class="section-title">
+      <h2>Extraction</h2>
+    </div>
+    <div class="form-row">
+      <label>
+        Method
+        <select name="extraction_method_type" data-extraction-method>
+          <option value="rule_based" {% if extraction_method_type == "rule_based" %}selected{% endif %}>rule_based</option>
+          <option value="ai" {% if extraction_method_type == "ai" %}selected{% endif %}>ai</option>
+        </select>
+      </label>
+      <label data-rule-based-option>
+        Min confidence
+        <input type="number" name="extraction_min_confidence" min="0" max="1" step="0.05" value="{{ extraction_min_confidence }}">
+      </label>
+    </div>
+    <label class="check-row" data-rule-based-option>
+      <input type="checkbox" name="extraction_use_default_terms" {% if extraction_use_default_terms %}checked{% endif %}>
+      Use default extraction terms
+    </label>
+    <div class="form-row" data-rule-based-option>
+      <label>
+        Exposure terms
+        <textarea name="extraction_exposure_terms" rows="3">{{ extraction_exposure_terms }}</textarea>
+      </label>
+      <label>
+        Outcome terms
+        <textarea name="extraction_outcome_terms" rows="3">{{ extraction_outcome_terms }}</textarea>
+      </label>
+    </div>
+
+    <div class="section-title">
+      <h2>Normalization</h2>
+    </div>
+    <label class="check-row">
+      <input type="checkbox" name="normalize_entities" {% if normalize_entities %}checked{% endif %}>
+      Normalize extracted entities before MR-ready filtering
+    </label>
+    <div class="form-row">
+      <label>
+        Normalizer
+        <select name="normalization_method_type" data-normalization-method>
+          <option value="noop" {% if normalization_method_type == "noop" %}selected{% endif %}>noop</option>
+          <option value="gilda" {% if normalization_method_type == "gilda" %}selected{% endif %}>gilda</option>
+          <option value="ai_gilda" {% if normalization_method_type == "ai_gilda" %}selected{% endif %}>ai_gilda</option>
+        </select>
+      </label>
+      <label data-ai-gilda-option>
+        AI Gilda workers
+        <input type="number" name="normalization_max_workers" min="1" max="64" value="{{ normalization_max_workers }}">
+      </label>
+    </div>
+
+    <div class="section-title">
+      <h2>MR And Evidence Context</h2>
+    </div>
+    <div class="form-row">
+      <label>
+        MR relation limit
+        <input type="number" name="mr_limit" value="{{ mr_limit }}" min="1" max="500">
+      </label>
+      <label>
+        Dataset pair strategy
+        <select name="dataset_pair_strategy">
+          {% for value, label in dataset_pair_strategy_options %}
+            <option value="{{ value }}" {% if dataset_pair_strategy == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>
+        Population preference
+        <input type="text" name="population" value="{{ population }}" list="gwas-population-options">
+        <datalist id="gwas-population-options">
+          <option value="ALL"></option>
+          {% for option in population_options %}
+            <option value="{{ option }}"></option>
+          {% endfor %}
+        </datalist>
+      </label>
+      <label>
+        Evidence context limit
+        <input type="number" name="evidence_context_limit" value="{{ evidence_context_limit }}" min="1" max="500">
+      </label>
+    </div>
+    <details class="advanced-options">
+      <summary>Advanced MR options</summary>
+      <div class="advanced-options-body">
+        <div class="form-row">
+          <label>
+            Max generated queries
+            <input type="number" name="max_generated_queries" min="0" max="20" value="{{ max_generated_queries }}">
+          </label>
+          <label>
+            Query refinement rounds
+            <input type="number" name="max_refinement_rounds" min="0" max="10" value="{{ max_refinement_rounds }}">
+          </label>
+          <label>
+            Candidate limit
+            <input type="number" name="max_candidates" min="0" max="100" value="{{ max_candidates }}">
+          </label>
+          <label>
+            Max results per query
+            <input type="number" name="max_results_per_query" min="1" max="100" value="{{ max_results_per_query }}">
+          </label>
+        </div>
+        <label class="check-row">
+          <input type="checkbox" name="use_cache" {% if use_cache %}checked{% endif %}>
+          Use OpenGWAS cache when available
+        </label>
+        <label class="check-row">
+          <input type="checkbox" name="run_methods" {% if run_methods %}checked{% endif %}>
+          Run MR methods after trait matching
+        </label>
+        <label class="check-row">
+          <input type="checkbox" name="allow_unnormalized_relations" {% if allow_unnormalized_relations %}checked{% endif %}>
+          Allow unnormalized relations into MR dataset selection
+        </label>
+        <label class="check-row">
+          <input type="checkbox" name="run_evidence_context" {% if run_evidence_context %}checked{% endif %}>
+          Run Evidence Context checks for completed MR runs
+        </label>
+      </div>
+    </details>
+
+    <div id="pipeline-run-running" class="notice running" role="status" aria-live="polite" hidden>
+      Starting full pipeline...
+    </div>
+    <button id="pipeline-run-submit" type="submit" data-running-text="Starting...">Start full pipeline</button>
+  </form>
+</section>
+
+<section>
+  <div class="section-title"><h2>Recent Full Pipeline Runs</h2></div>
+  {% if recent_pipeline_runs %}
+    <table class="compact-table">
+      <thead>
+        <tr>
+          <th>Run</th>
+          <th>Status</th>
+          <th>Query</th>
+          <th>Relations</th>
+          <th>MR</th>
+          <th>Evidence Context</th>
+          <th>Started</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for run in recent_pipeline_runs %}
+          <tr>
+            <td><a href="/pipeline-runs/{{ run.id }}">#{{ run.id }}</a></td>
+            <td><span class="status-pill compact">{{ run.status }}</span></td>
+            <td>{{ run.config.literature.query }}</td>
+            <td>{{ run.summary.relations or 0 }}</td>
+            <td>{{ run.summary.mr_success or 0 }} completed · {{ run.summary.mr_failed or 0 }} failed</td>
+            <td>{{ run.summary.evidence_context_completed or 0 }} ok · {{ run.summary.evidence_context_failed or 0 }} failed</td>
+            <td>{{ run.started_at or run.created_at }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">No full-pipeline runs have been created.</p>
+  {% endif %}
+</section>
+
+<script>
+  (function () {
+    document.querySelectorAll("[data-extraction-method]").forEach(function (select) {
+      var form = select.closest("form");
+      if (!form) return;
+      var options = form.querySelectorAll("[data-rule-based-option]");
+      var sync = function () {
+        var aiSelected = select.value === "ai";
+        options.forEach(function (option) {
+          option.hidden = aiSelected;
+          option.classList.toggle("is-hidden", aiSelected);
+          option.querySelectorAll("input, textarea, select").forEach(function (field) {
+            field.disabled = aiSelected;
+          });
+        });
+      };
+      select.addEventListener("change", sync);
+      sync();
+    });
+
+    document.querySelectorAll("[data-normalization-method]").forEach(function (select) {
+      var form = select.closest("form");
+      if (!form) return;
+      var options = form.querySelectorAll("[data-ai-gilda-option]");
+      var sync = function () {
+        var selected = select.value === "ai_gilda";
+        options.forEach(function (option) {
+          option.hidden = !selected;
+          option.classList.toggle("is-hidden", !selected);
+          option.querySelectorAll("input, textarea, select").forEach(function (field) {
+            field.disabled = !selected;
+          });
+        });
+      };
+      select.addEventListener("change", sync);
+      sync();
+    });
+
+    var form = document.getElementById("pipeline-run-form");
+    if (!form) return;
+    form.addEventListener("submit", function () {
+      var notice = document.getElementById("pipeline-run-running");
+      var button = document.getElementById("pipeline-run-submit");
+      if (notice) notice.hidden = false;
+      if (button) {
+        button.disabled = true;
+        button.textContent = button.dataset.runningText || "Starting...";
+      }
+      form.setAttribute("aria-busy", "true");
+    });
+  })();
+</script>
+{% endblock %}

@@ -101,6 +101,71 @@ def test_database_extraction_accepts_injected_extractor():
     assert connection.execute("SELECT COUNT(*) FROM relation_evidence").fetchone()[0] == 1
 
 
+def test_database_extraction_can_scope_to_literature_ids():
+    connection = sqlite3.connect(":memory:")
+    connection.execute("PRAGMA foreign_keys = ON")
+    initialize_literature_schema(connection)
+    initialize_extraction_schema(connection)
+    first_id = upsert_literature_record(
+        connection,
+        LiteratureRecord(
+            pmid="scope-1",
+            pmcid=None,
+            doi=None,
+            title="Article 1",
+            available_text_level="abstract",
+            source_database="pubmed",
+            sections=[
+                LiteratureSection(
+                    title="Abstract",
+                    text="Ignored exposure increases ignored outcome.",
+                    order=1,
+                    section_type="abstract",
+                )
+            ],
+        ),
+    )
+    second_id = upsert_literature_record(
+        connection,
+        LiteratureRecord(
+            pmid="scope-2",
+            pmcid=None,
+            doi=None,
+            title="Article 2",
+            available_text_level="abstract",
+            source_database="pubmed",
+            sections=[
+                LiteratureSection(
+                    title="Abstract",
+                    text="Selected exposure increases selected outcome.",
+                    order=1,
+                    section_type="abstract",
+                )
+            ],
+        ),
+    )
+
+    result = extract_exposure_outcome_relations(
+        connection,
+        method_type="fake_method",
+        extractor=_fake_extractor,
+        literature_ids=[second_id],
+    )
+
+    assert first_id != second_id
+    assert result.run_id is not None
+    assert connection.execute("SELECT record_count FROM extraction_runs").fetchone()[0] == 1
+    evidence_row = connection.execute(
+        """
+        SELECT literature_sections.literature_id
+        FROM relation_evidence
+        JOIN literature_sections
+            ON literature_sections.id = relation_evidence.section_id
+        """
+    ).fetchone()
+    assert evidence_row[0] == second_id
+
+
 def test_database_extraction_uses_default_config_when_connection_is_missing(tmp_path):
     database_path = tmp_path / "pipeline.db"
     config = {"paths": {"database_url": f"sqlite:///{database_path}"}}

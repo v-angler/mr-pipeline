@@ -29,6 +29,7 @@ package "Pipeline Backend" {
   component "Configuration" as Configuration <<interface>>
   component "Workflow APIs\nretrieval, extraction,\nnormalization" as WorkflowAPI <<interface>>
   component "MR Analysis API\ntrait matching, preparation,\nand MR methods" as MRAnalysisAPI <<interface>>
+  component "Full Pipeline API\nserial orchestration\nand stage status" as FullPipelineAPI <<interface>>
   component "Result APIs\nruns, literature,\nrelations, MR outputs,\nand sensitivity summaries" as ResultAPI <<interface>>
 }
 
@@ -50,7 +51,8 @@ Templates -[hidden]down- Static
 Services -[hidden]right- Configuration
 Configuration -[hidden]down- WorkflowAPI
 WorkflowAPI -[hidden]down- MRAnalysisAPI
-MRAnalysisAPI -[hidden]down- ResultAPI
+MRAnalysisAPI -[hidden]down- FullPipelineAPI
+FullPipelineAPI -[hidden]down- ResultAPI
 ResultAPI -[hidden]right- SQLite
 Datasette -[hidden]down- SQLite
 
@@ -68,10 +70,14 @@ Routes --> Static : serves assets
 Services --> Configuration : reads merged config
 Services --> WorkflowAPI : starts pipeline work
 Services --> MRAnalysisAPI : runs transient MR analysis
+Services --> FullPipelineAPI : starts full-pipeline\nbackground runs
 Services --> ResultAPI : reads result summaries\nand MR sensitivity labels
 
 WorkflowAPI --> SQLite : reads / writes
 MRAnalysisAPI --> SQLite : reads / writes\nwhen persisted
+FullPipelineAPI --> WorkflowAPI : executes retrieval,\nextraction, normalization
+FullPipelineAPI --> MRAnalysisAPI : executes MR batch\nand evidence context
+FullPipelineAPI --> SQLite : writes pipeline_runs\nand stage audit logs
 ResultAPI --> SQLite : reads / writes
 Datasette --> SQLite : browses
 

@@ -41,13 +41,31 @@ from mr_evidence_context import (
     run_existing_evidence_context_check,
     update_evidence_context_check,
 )
+from pipeline_runner import (
+    PipelineRun,
+    PipelineStage,
+    PipelineStageRun,
+    create_pipeline_run,
+    initialize_pipeline_schema,
+    list_pipeline_runs,
+    list_pipeline_stage_runs,
+    load_pipeline_run,
+    run_serial_pipeline,
+)
 from pipeline_config import load_config
 from storage.database import connect_database
 from storage.literature import initialize_literature_schema
 
 DEFAULT_DATASETTE_URL = "http://127.0.0.1:8001"
+DEFAULT_MR_BATCH_RELATION_LIMIT = 0
 DEFAULT_MR_BATCH_WORKERS = 4
 DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS = 2
+DEFAULT_PIPELINE_LITERATURE_MAX_RECORDS = 5
+DEFAULT_PIPELINE_MR_LIMIT = 20
+DEFAULT_PIPELINE_EVIDENCE_CONTEXT_LIMIT = 5
+DEFAULT_PIPELINE_MAX_CANDIDATES = 20
+DEFAULT_PIPELINE_MAX_RESULTS_PER_QUERY = 20
+DEFAULT_ALLOW_UNNORMALIZED_RELATIONS = False
 DEFAULT_STALE_RUNNING_HOURS = 6
 MAX_MR_BATCH_WORKERS = 32
 MAX_EVIDENCE_CONTEXT_BATCH_WORKERS = 8
@@ -186,10 +204,16 @@ def retrieve_literature_from_form(
         save_to_database=save_to_database,
         project_root=project_root,
     )
+    literature_ids = (
+        _stored_literature_ids_for_records(project_root, records)
+        if save_to_database
+        else []
+    )
     return {
         "query": query,
         "record_count": len(records),
         "saved": save_to_database,
+        "literature_ids": literature_ids,
         "records": [
             {
                 "pmid": record.pmid,
@@ -201,6 +225,51 @@ def retrieve_literature_from_form(
             for record in records
         ],
     }
+
+
+def _stored_literature_ids_for_records(
+    project_root: Path,
+    records: list[Any],
+) -> list[int]:
+    """Return database IDs for literature records that were just retrieved."""
+    if not records:
+        return []
+    connection = _connect_existing(project_root)
+    if connection is None:
+        return []
+    try:
+        ids: list[int] = []
+        seen: set[int] = set()
+        for record in records:
+            clauses = []
+            params = []
+            for column in ("pmid", "pmcid", "doi"):
+                value = getattr(record, column, None)
+                if value:
+                    clauses.append(f"{column} = ?")
+                    params.append(value)
+            if not clauses:
+                continue
+            row = _safe_fetchone(
+                connection,
+                f"""
+                SELECT id
+                FROM literature_records
+                WHERE {' OR '.join(clauses)}
+                LIMIT 1
+                """,
+                tuple(params),
+            )
+            if row is None:
+                continue
+            literature_id = int(row["id"])
+            if literature_id in seen:
+                continue
+            seen.add(literature_id)
+            ids.append(literature_id)
+        return ids
+    finally:
+        connection.close()
 
 
 def list_literature_records(
@@ -409,6 +478,7 @@ def run_database_extraction(
     normalization_method_type: str = "noop",
     normalization_max_workers: int | None = None,
     literature_id: int | None = None,
+    literature_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """Run persisted extraction against stored literature sections."""
     config = load_runtime_config(project_root)
@@ -436,6 +506,7 @@ def run_database_extraction(
             normalization_config=normalization_config,
             persist=True,
             literature_id=literature_id,
+            literature_ids=literature_ids,
             project_root=project_root,
         )
     return {
@@ -489,8 +560,8 @@ def run_mr_analysis_from_form(
     population: str = "",
     max_generated_queries: int | None = None,
     max_refinement_rounds: int | None = None,
-    max_candidates: int | None = None,
-    max_results_per_query: int | None = None,
+    max_candidates: int | None = DEFAULT_PIPELINE_MAX_CANDIDATES,
+    max_results_per_query: int | None = DEFAULT_PIPELINE_MAX_RESULTS_PER_QUERY,
     use_cache: bool = True,
     persist_mr_run: bool | None = None,
     run_methods: bool = False,
@@ -610,7 +681,8 @@ def run_mr_batch_from_relations(
     project_root: Path,
     *,
     extraction_run_id: int | None = None,
-    limit: int = 100,
+    limit: int = DEFAULT_MR_BATCH_RELATION_LIMIT,
+    allow_unnormalized_relations: bool = DEFAULT_ALLOW_UNNORMALIZED_RELATIONS,
     dataset_pair_strategy: str = "ai_best_match",
     population: str = "",
     max_generated_queries: int | None = None,
@@ -625,7 +697,8 @@ def run_mr_batch_from_relations(
     relations = list_relations(
         project_root,
         extraction_run_id=extraction_run_id,
-        limit=max(1, int(limit)),
+        limit=int(limit),
+        allow_unnormalized_relations=allow_unnormalized_relations,
     )
     ready_relations = [
         relation for relation in relations if relation.get("mr_readiness") == "ready"
@@ -660,10 +733,11 @@ def run_mr_batch_from_relations(
                 persist_mr_run=True,
                 run_methods=run_methods,
             )
+            workflow_status = result.get("status")
             item.update(
                 {
-                    "status": "success",
-                    "workflow_status": result.get("status"),
+                    "status": "failed" if workflow_status == "failed" else "success",
+                    "workflow_status": workflow_status,
                     "mr_run_id": result.get("mr_run_id"),
                     "failure_reason": result.get("failure_reason"),
                     "failure_message": result.get("failure_message"),
@@ -692,6 +766,14 @@ def run_mr_batch_from_relations(
     completed_items = [item for item in items if item is not None]
     success_count = sum(1 for item in completed_items if item["status"] == "success")
     failed_count = sum(1 for item in completed_items if item["status"] == "failed")
+    workflow_completed_count = sum(
+        1 for item in completed_items if item.get("workflow_status") == "completed"
+    )
+    workflow_failed_count = sum(
+        1
+        for item in completed_items
+        if item["status"] == "failed" or item.get("workflow_status") == "failed"
+    )
 
     return {
         "scope_relation_count": len(relations),
@@ -699,9 +781,12 @@ def run_mr_batch_from_relations(
         "skipped_count": len(relations) - len(ready_relations),
         "success_count": success_count,
         "failed_count": failed_count,
+        "workflow_completed_count": workflow_completed_count,
+        "workflow_failed_count": workflow_failed_count,
         "items": completed_items,
         "extraction_run_id": extraction_run_id,
         "limit": limit,
+        "allow_unnormalized_relations": allow_unnormalized_relations,
         "dataset_pair_strategy": dataset_pair_strategy,
         "population": population,
         "run_methods": run_methods,
@@ -1227,6 +1312,214 @@ def run_mr_evidence_context_batch_checks(
     }
 
 
+def start_full_pipeline_run(
+    project_root: Path,
+    *,
+    literature_query: str,
+    literature_max_records: int,
+    extraction_method_type: str = "rule_based",
+    extraction_min_confidence: float = 0.5,
+    extraction_use_default_terms: bool = True,
+    extraction_exposure_terms: str = "",
+    extraction_outcome_terms: str = "",
+    normalize_entities: bool = True,
+    normalization_method_type: str = "ai_gilda",
+    normalization_max_workers: int | None = None,
+    mr_limit: int = DEFAULT_PIPELINE_MR_LIMIT,
+    allow_unnormalized_relations: bool = DEFAULT_ALLOW_UNNORMALIZED_RELATIONS,
+    dataset_pair_strategy: str = "ai_best_match",
+    population: str = "",
+    max_generated_queries: int | None = None,
+    max_refinement_rounds: int | None = None,
+    max_candidates: int | None = None,
+    max_results_per_query: int | None = None,
+    use_cache: bool = True,
+    run_methods: bool = True,
+    run_evidence_context: bool = True,
+    evidence_context_limit: int = DEFAULT_PIPELINE_EVIDENCE_CONTEXT_LIMIT,
+) -> dict[str, Any]:
+    """Create a persisted full-pipeline run ready for background execution."""
+    cleaned_query = literature_query.strip()
+    if not cleaned_query:
+        raise ValueError("Literature query is required.")
+
+    runtime_config = load_runtime_config(project_root)
+    pipeline_config = {
+        "literature": {
+            "query": cleaned_query,
+            "max_records": max(1, int(literature_max_records)),
+            "save_to_database": True,
+        },
+        "extraction": {
+            "method_type": extraction_method_type,
+            "min_confidence": extraction_min_confidence,
+            "use_default_terms": extraction_use_default_terms,
+            "exposure_terms": extraction_exposure_terms,
+            "outcome_terms": extraction_outcome_terms,
+        },
+        "normalization": {
+            "enabled": bool(normalize_entities),
+            "method_type": normalization_method_type,
+            "max_workers": (
+                max(1, int(normalization_max_workers))
+                if normalization_max_workers is not None
+                else _ai_gilda_max_workers(runtime_config)
+            ),
+        },
+        "mr_batch": {
+            "extraction_run_id": None,
+            "limit": max(1, int(mr_limit)),
+            "allow_unnormalized_relations": bool(allow_unnormalized_relations),
+            "dataset_pair_strategy": dataset_pair_strategy,
+            "population": population,
+            "max_generated_queries": max_generated_queries,
+            "max_refinement_rounds": max_refinement_rounds,
+            "max_candidates": max_candidates,
+            "max_results_per_query": max_results_per_query,
+            "use_cache": use_cache,
+            "run_methods": run_methods,
+            "max_workers": 1,
+        },
+        "evidence_context_batch": {
+            "enabled": bool(run_evidence_context),
+            "limit": max(1, int(evidence_context_limit)),
+            "max_workers": 1,
+        },
+    }
+
+    with _write_connection(project_root) as connection:
+        initialize_pipeline_schema(connection)
+        pipeline_run_id = create_pipeline_run(connection, config=pipeline_config)
+    return {"pipeline_run_id": pipeline_run_id, "status": "created"}
+
+
+def complete_full_pipeline_run(
+    project_root: Path,
+    pipeline_run_id: int,
+) -> dict[str, Any]:
+    """Run one persisted full-pipeline run to completion."""
+    with _write_connection(project_root) as connection:
+        initialize_pipeline_schema(connection)
+        run = load_pipeline_run(connection, pipeline_run_id)
+    if run is None:
+        raise ValueError(f"Pipeline run {pipeline_run_id} does not exist")
+    if run.status.value not in {"created", "running"}:
+        return _pipeline_run_dict(run)
+
+    completed = run_serial_pipeline(
+        pipeline_run_id=pipeline_run_id,
+        config=run.config,
+        stages=_full_pipeline_stages(project_root, run.config),
+        connection_factory=lambda: _write_connection(project_root),
+    )
+    return _pipeline_run_dict(completed)
+
+
+def pipeline_runs_page_data(project_root: Path) -> dict[str, Any]:
+    """Return defaults and recent full-pipeline runs for the WebUI page."""
+    runtime_config = load_runtime_config(project_root)
+    return {
+        "literature_query": "",
+        "literature_max_records": DEFAULT_PIPELINE_LITERATURE_MAX_RECORDS,
+        "extraction_method_type": "rule_based",
+        "extraction_min_confidence": 0.5,
+        "extraction_use_default_terms": True,
+        "extraction_exposure_terms": "",
+        "extraction_outcome_terms": "",
+        "normalize_entities": True,
+        "normalization_method_type": "ai_gilda",
+        "normalization_max_workers": _ai_gilda_max_workers(runtime_config),
+        "mr_limit": DEFAULT_PIPELINE_MR_LIMIT,
+        "allow_unnormalized_relations": DEFAULT_ALLOW_UNNORMALIZED_RELATIONS,
+        "dataset_pair_strategy": runtime_config.get("mr", {}).get(
+            "dataset_pair_strategy", "ai_best_match"
+        ),
+        "dataset_pair_strategy_options": MR_DATASET_PAIR_STRATEGY_OPTIONS,
+        "population": "ALL",
+        "population_options": list_gwas_population_options(project_root),
+        "max_generated_queries": runtime_config.get("gwas", {})
+        .get("trait_search", {})
+        .get("max_generated_queries", 5),
+        "max_refinement_rounds": runtime_config.get("gwas", {})
+        .get("trait_search", {})
+        .get("max_refinement_rounds", 3),
+        "max_candidates": DEFAULT_PIPELINE_MAX_CANDIDATES,
+        "max_results_per_query": DEFAULT_PIPELINE_MAX_RESULTS_PER_QUERY,
+        "use_cache": True,
+        "run_methods": True,
+        "run_evidence_context": True,
+        "evidence_context_limit": DEFAULT_PIPELINE_EVIDENCE_CONTEXT_LIMIT,
+        "recent_pipeline_runs": list_full_pipeline_runs(project_root, limit=50),
+    }
+
+
+def list_full_pipeline_runs(
+    project_root: Path,
+    *,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """List recent full-pipeline orchestration runs."""
+    connection = _connect_existing(project_root)
+    if connection is None:
+        return []
+    try:
+        if not _table_exists(connection, "pipeline_runs"):
+            return []
+        runs = []
+        for run in list_pipeline_runs(connection, limit=limit):
+            run_dict = _pipeline_run_dict(run)
+            stages = list_pipeline_stage_runs(connection, pipeline_run_id=int(run.id or 0))
+            run_dict["summary"] = _pipeline_summary_for_display(
+                run.summary,
+                stages,
+            )
+            runs.append(run_dict)
+        return runs
+    finally:
+        connection.close()
+
+
+def full_pipeline_run_detail(
+    project_root: Path,
+    pipeline_run_id: int,
+) -> dict[str, Any] | None:
+    """Load one full-pipeline run and its stage history."""
+    connection = _connect_existing(project_root)
+    if connection is None:
+        return None
+    try:
+        if not _table_exists(connection, "pipeline_runs"):
+            return None
+        run = load_pipeline_run(connection, pipeline_run_id)
+        if run is None:
+            return None
+        stages = list_pipeline_stage_runs(
+            connection,
+            pipeline_run_id=pipeline_run_id,
+        )
+        stage_dicts = [_pipeline_stage_dict(stage) for stage in stages]
+        display_summary = _pipeline_summary_for_display(run.summary, stage_dicts)
+        stage_outputs = _pipeline_stage_outputs(stage_dicts)
+        run_dict = _pipeline_run_dict(run)
+        run_dict["summary"] = display_summary
+        return {
+            "run": run_dict,
+            "stages": stage_dicts,
+            "final_result": _pipeline_final_result_for_display(
+                run.status.value,
+                display_summary,
+                stage_outputs,
+                run.failure_message,
+            ),
+            "mr_batch_items": _mr_batch_items_for_display(
+                stage_outputs.get("mr_batch", {})
+            ),
+            "evidence_context_batch": stage_outputs.get("evidence_context_batch", {}),
+        }
+    finally:
+        connection.close()
+
+
 def _mark_evidence_context_check_failed(
     project_root: Path,
     check_id: int,
@@ -1324,6 +1617,433 @@ def _recent_evidence_context_checks(
     return [_row_dict(row) for row in rows]
 
 
+def _full_pipeline_stages(
+    project_root: Path,
+    config: dict[str, Any],
+) -> list[PipelineStage]:
+    literature_config = dict(config.get("literature", {}) or {})
+    extraction_config = dict(config.get("extraction", {}) or {})
+    normalization_config = dict(config.get("normalization", {}) or {})
+    mr_config = dict(config.get("mr_batch", {}) or {})
+    evidence_config = dict(config.get("evidence_context_batch", {}) or {})
+
+    def retrieve_stage(context) -> dict[str, Any]:
+        return retrieve_literature_from_form(
+            project_root,
+            query=str(literature_config.get("query", "")).strip(),
+            max_records=int(literature_config.get("max_records", 20)),
+            save_to_database=bool(literature_config.get("save_to_database", True)),
+        )
+
+    def extraction_stage(context) -> dict[str, Any]:
+        literature_ids = context.values.get("literature_retrieval", {}).get(
+            "literature_ids",
+            [],
+        )
+        return run_database_extraction(
+            project_root,
+            method_type=str(extraction_config.get("method_type", "rule_based")),
+            min_confidence=float(extraction_config.get("min_confidence", 0.5)),
+            use_default_terms=bool(
+                extraction_config.get("use_default_terms", True)
+            ),
+            exposure_terms=str(extraction_config.get("exposure_terms", "") or ""),
+            outcome_terms=str(extraction_config.get("outcome_terms", "") or ""),
+            normalize_entities=False,
+            literature_ids=[int(value) for value in literature_ids],
+        )
+
+    def normalization_stage(context) -> dict[str, Any]:
+        extraction_run_id = _pipeline_extraction_run_id(context.values)
+        if not normalization_config.get("enabled", True):
+            return {
+                "skipped": True,
+                "reason": "normalization disabled",
+                "extraction_run_id": extraction_run_id,
+                "normalization_count": 0,
+            }
+        return run_entity_normalization(
+            project_root,
+            extraction_run_id=extraction_run_id,
+            method_type=str(normalization_config.get("method_type", "ai_gilda")),
+            max_workers=int(normalization_config.get("max_workers", 16)),
+        )
+
+    def mr_ready_stage(context) -> dict[str, Any]:
+        extraction_run_id = _pipeline_extraction_run_id(context.values)
+        relation_limit = int(mr_config.get("limit", DEFAULT_PIPELINE_MR_LIMIT))
+        allow_unnormalized_relations = bool(
+            mr_config.get(
+                "allow_unnormalized_relations",
+                DEFAULT_ALLOW_UNNORMALIZED_RELATIONS,
+            )
+        )
+        relations = list_relations(
+            project_root,
+            extraction_run_id=extraction_run_id,
+            limit=relation_limit,
+            allow_unnormalized_relations=allow_unnormalized_relations,
+        )
+        ready_relations = [
+            relation
+            for relation in relations
+            if relation.get("mr_readiness") == "ready"
+        ]
+        return {
+            "extraction_run_id": extraction_run_id,
+            "scope_relation_count": len(relations),
+            "ready_count": len(ready_relations),
+            "skipped_count": len(relations) - len(ready_relations),
+            "ready_relation_ids": [relation["id"] for relation in ready_relations],
+            "allow_unnormalized_relations": allow_unnormalized_relations,
+        }
+
+    def mr_batch_stage(context) -> dict[str, Any]:
+        ready_summary = context.values.get("mr_ready_filtering", {})
+        if int(ready_summary.get("ready_count", 0)) <= 0:
+            return {
+                "skipped": True,
+                "reason": "no MR-ready relations",
+                "success_count": 0,
+                "failed_count": 0,
+                "workflow_completed_count": 0,
+                "workflow_failed_count": 0,
+                "items": [],
+            }
+        return run_mr_batch_from_relations(
+            project_root,
+            extraction_run_id=_pipeline_extraction_run_id(context.values),
+            limit=int(mr_config.get("limit", DEFAULT_PIPELINE_MR_LIMIT)),
+            dataset_pair_strategy=str(
+                mr_config.get("dataset_pair_strategy", "ai_best_match")
+            ),
+            population=str(mr_config.get("population", "") or ""),
+            max_generated_queries=_optional_int_value(
+                mr_config.get("max_generated_queries")
+            ),
+            max_refinement_rounds=_optional_int_value(
+                mr_config.get("max_refinement_rounds")
+            ),
+            max_candidates=_optional_int_value(mr_config.get("max_candidates")),
+            max_results_per_query=_optional_int_value(
+                mr_config.get("max_results_per_query")
+            ),
+            allow_unnormalized_relations=bool(
+                mr_config.get(
+                    "allow_unnormalized_relations",
+                    DEFAULT_ALLOW_UNNORMALIZED_RELATIONS,
+                )
+            ),
+            use_cache=bool(mr_config.get("use_cache", True)),
+            run_methods=bool(mr_config.get("run_methods", True)),
+            max_workers=1,
+        )
+
+    def evidence_context_stage(context) -> dict[str, Any]:
+        if not evidence_config.get("enabled", True):
+            return {
+                "skipped": True,
+                "reason": "evidence context disabled",
+                "queued_count": 0,
+                "completed_count": 0,
+                "failed_count": 0,
+                "items": [],
+            }
+        return _run_pipeline_evidence_context_checks(
+            project_root,
+            context.values.get("mr_batch", {}),
+            limit=int(
+                evidence_config.get(
+                    "limit",
+                    DEFAULT_PIPELINE_EVIDENCE_CONTEXT_LIMIT,
+                )
+            ),
+        )
+
+    def final_summary_stage(context) -> dict[str, Any]:
+        return _pipeline_final_summary(context.values)
+
+    return [
+        PipelineStage(
+            name="literature_retrieval",
+            input=literature_config,
+            runner=retrieve_stage,
+        ),
+        PipelineStage(
+            name="extraction",
+            input=extraction_config,
+            runner=extraction_stage,
+        ),
+        PipelineStage(
+            name="normalization",
+            input=normalization_config,
+            runner=normalization_stage,
+        ),
+        PipelineStage(
+            name="mr_ready_filtering",
+            input={
+                "limit": mr_config.get("limit", DEFAULT_PIPELINE_MR_LIMIT),
+                "allow_unnormalized_relations": bool(
+                    mr_config.get(
+                        "allow_unnormalized_relations",
+                        DEFAULT_ALLOW_UNNORMALIZED_RELATIONS,
+                    )
+                ),
+            },
+            runner=mr_ready_stage,
+        ),
+        PipelineStage(
+            name="mr_batch",
+            input={**mr_config, "max_workers": 1},
+            runner=mr_batch_stage,
+        ),
+        PipelineStage(
+            name="evidence_context_batch",
+            input={**evidence_config, "max_workers": 1},
+            runner=evidence_context_stage,
+        ),
+        PipelineStage(
+            name="final_summary",
+            input={},
+            runner=final_summary_stage,
+        ),
+    ]
+
+
+def _run_pipeline_evidence_context_checks(
+    project_root: Path,
+    mr_batch_result: dict[str, Any],
+    *,
+    limit: int,
+) -> dict[str, Any]:
+    completed_run_ids = [
+        int(item["mr_run_id"])
+        for item in mr_batch_result.get("items", [])
+        if item.get("status") == "success"
+        and item.get("workflow_status") == "completed"
+        and item.get("mr_run_id") is not None
+    ][: max(1, int(limit))]
+    if not completed_run_ids:
+        return {
+            "skipped": True,
+            "reason": "no completed MR runs",
+            "queued_count": 0,
+            "completed_count": 0,
+            "failed_count": 0,
+            "items": [],
+        }
+    items = []
+    for mr_run_id in completed_run_ids:
+        item = {"mr_run_id": mr_run_id, "check_id": None, "status": "pending"}
+        try:
+            queued = start_mr_evidence_context(project_root, mr_run_id)
+            item.update(
+                {
+                    "check_id": queued["check_id"],
+                    "queued_status": queued["status"],
+                    "started": queued["started"],
+                }
+            )
+            completed = complete_mr_evidence_context_check(
+                project_root,
+                int(queued["check_id"]),
+            )
+            item.update(completed)
+        except Exception as error:
+            item.update(
+                {
+                    "status": "failed",
+                    "failure_message": str(error),
+                }
+            )
+        items.append(item)
+
+    return {
+        "queued_count": len(completed_run_ids),
+        "completed_count": sum(1 for item in items if item.get("status") == "completed"),
+        "failed_count": sum(1 for item in items if item.get("status") == "failed"),
+        "items": items,
+    }
+
+
+def _pipeline_extraction_run_id(values: dict[str, Any]) -> int:
+    extraction = values.get("extraction", {})
+    run_id = extraction.get("run_id")
+    if run_id is None:
+        raise ValueError("Extraction stage did not produce a persisted run id.")
+    return int(run_id)
+
+
+def _pipeline_final_summary(values: dict[str, Any]) -> dict[str, Any]:
+    extraction = values.get("extraction", {})
+    ready = values.get("mr_ready_filtering", {})
+    mr_batch = values.get("mr_batch", {})
+    evidence_context = values.get("evidence_context_batch", {})
+    return {
+        "literature_records": values.get("literature_retrieval", {}).get(
+            "record_count", 0
+        ),
+        "extraction_run_id": extraction.get("run_id"),
+        "relations": extraction.get("relation_count", 0),
+        "normalizations": values.get("normalization", {}).get(
+            "normalization_count", 0
+        ),
+        "mr_ready": ready.get("ready_count", 0),
+        "mr_success": _mr_batch_completed_count(mr_batch),
+        "mr_failed": _mr_batch_failed_count(mr_batch),
+        "evidence_context_completed": evidence_context.get("completed_count", 0),
+        "evidence_context_failed": evidence_context.get("failed_count", 0),
+    }
+
+
+def _pipeline_run_dict(run: PipelineRun) -> dict[str, Any]:
+    return {
+        "id": run.id,
+        "status": run.status.value,
+        "config": run.config,
+        "summary": run.summary,
+        "failure_message": run.failure_message,
+        "created_at": run.created_at,
+        "started_at": run.started_at,
+        "finished_at": run.finished_at,
+    }
+
+
+def _pipeline_stage_dict(stage: PipelineStageRun) -> dict[str, Any]:
+    return {
+        "id": stage.id,
+        "pipeline_run_id": stage.pipeline_run_id,
+        "stage_name": stage.stage_name,
+        "stage_order": stage.stage_order,
+        "status": stage.status.value,
+        "input": stage.input,
+        "output": stage.output,
+        "failure_message": stage.failure_message,
+        "started_at": stage.started_at,
+        "finished_at": stage.finished_at,
+    }
+
+
+def _pipeline_stage_outputs(stages: list[Any]) -> dict[str, dict[str, Any]]:
+    outputs: dict[str, dict[str, Any]] = {}
+    for stage in stages:
+        if isinstance(stage, dict):
+            name = stage.get("stage_name")
+            output = stage.get("output")
+        else:
+            name = getattr(stage, "stage_name", None)
+            output = getattr(stage, "output", None)
+        if isinstance(name, str) and isinstance(output, dict):
+            outputs[name] = output
+    return outputs
+
+
+def _mr_batch_completed_count(mr_batch: dict[str, Any]) -> int:
+    if "workflow_completed_count" in mr_batch:
+        return int(mr_batch.get("workflow_completed_count") or 0)
+    return sum(
+        1
+        for item in mr_batch.get("items", [])
+        if item.get("workflow_status") == "completed"
+    )
+
+
+def _mr_batch_failed_count(mr_batch: dict[str, Any]) -> int:
+    if "workflow_failed_count" in mr_batch:
+        return int(mr_batch.get("workflow_failed_count") or 0)
+    return sum(
+        1
+        for item in mr_batch.get("items", [])
+        if item.get("status") == "failed" or item.get("workflow_status") == "failed"
+    )
+
+
+def _mr_batch_items_for_display(mr_batch: dict[str, Any]) -> list[dict[str, Any]]:
+    items = []
+    for item in mr_batch.get("items", []):
+        display_item = dict(item)
+        if display_item.get("workflow_status") == "failed":
+            display_item["status"] = "failed"
+        items.append(display_item)
+    return items
+
+
+def _pipeline_summary_for_display(
+    persisted_summary: dict[str, Any],
+    stages: list[Any],
+) -> dict[str, Any]:
+    summary = dict(persisted_summary or {})
+    outputs = _pipeline_stage_outputs(stages)
+    mr_batch = outputs.get("mr_batch", {})
+    if mr_batch:
+        summary["mr_success"] = _mr_batch_completed_count(mr_batch)
+        summary["mr_failed"] = _mr_batch_failed_count(mr_batch)
+        summary["mr_attempted"] = len(mr_batch.get("items", []))
+    evidence_context = outputs.get("evidence_context_batch", {})
+    if evidence_context:
+        summary["evidence_context_queued"] = evidence_context.get("queued_count", 0)
+        summary["evidence_context_completed"] = evidence_context.get(
+            "completed_count", 0
+        )
+        summary["evidence_context_failed"] = evidence_context.get("failed_count", 0)
+    return summary
+
+
+def _pipeline_final_result_for_display(
+    run_status: str,
+    summary: dict[str, Any],
+    stage_outputs: dict[str, dict[str, Any]],
+    failure_message: str | None,
+) -> dict[str, str]:
+    if run_status in {"created", "running"}:
+        return {
+            "status": "pending",
+            "message": "The full pipeline is still running; final interpretation is not available yet.",
+        }
+    if run_status == "failed":
+        return {
+            "status": "failed",
+            "message": failure_message or "The full pipeline failed before producing a final interpretation.",
+        }
+
+    mr_completed = int(summary.get("mr_success") or 0)
+    mr_failed = int(summary.get("mr_failed") or 0)
+    if mr_completed == 0:
+        if mr_failed:
+            return {
+                "status": "unavailable",
+                "message": "No final MR interpretation is available because no MR workflow completed. Check MR Attempts for failure details.",
+            }
+        return {
+            "status": "unavailable",
+            "message": "No final MR interpretation is available because the pipeline did not produce a completed MR run.",
+        }
+
+    evidence_context = stage_outputs.get("evidence_context_batch", {})
+    if evidence_context.get("skipped"):
+        return {
+            "status": "partial",
+            "message": f"MR completed, but Evidence Context was skipped: {evidence_context.get('reason', 'no reason recorded')}.",
+        }
+    if int(summary.get("evidence_context_completed") or 0) == 0:
+        return {
+            "status": "partial",
+            "message": "MR completed, but no Evidence Context check completed for final contextual interpretation.",
+        }
+    return {
+        "status": "available",
+        "message": "MR and Evidence Context stages completed. Review the MR run and evidence checks for the final scientific interpretation.",
+    }
+
+
+def _optional_int_value(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    return int(value)
+
+
 def normalization_page_data(
     project_root: Path,
     *,
@@ -1343,6 +2063,7 @@ def list_relations(
     *,
     extraction_run_id: int | None = None,
     limit: int = 100,
+    allow_unnormalized_relations: bool = DEFAULT_ALLOW_UNNORMALIZED_RELATIONS,
 ) -> list[dict[str, Any]]:
     """List persisted exposure-outcome relations with evidence."""
     connection = _connect_existing(project_root)
@@ -1355,12 +2076,16 @@ def list_relations(
             connection
         )
         where = ""
-        params: tuple[Any, ...]
+        params: list[Any] = []
         if extraction_run_id is None:
-            params = (limit,)
+            pass
         else:
             where = "WHERE exposure_outcome_relations.extraction_run_id = ?"
-            params = (extraction_run_id, limit)
+            params.append(extraction_run_id)
+        limit_clause = ""
+        if int(limit) > 0:
+            limit_clause = "LIMIT ?"
+            params.append(int(limit))
         rows = _safe_fetchall(
             connection,
             f"""
@@ -1390,11 +2115,17 @@ def list_relations(
             {normalization_joins}
             {where}
             ORDER BY exposure_outcome_relations.id DESC
-            LIMIT ?
+            {limit_clause}
             """,
-            params,
+            tuple(params),
         )
-        return [_relation_list_detail(row) for row in rows]
+        return [
+            _relation_list_detail(
+                row,
+                allow_unnormalized_relations=allow_unnormalized_relations,
+            )
+            for row in rows
+        ]
     finally:
         connection.close()
 
@@ -1443,19 +2174,37 @@ def _relation_normalization_sql(connection: sqlite3.Connection) -> tuple[str, st
     )
 
 
-def _relation_list_detail(row: sqlite3.Row) -> dict[str, Any]:
+def _relation_list_detail(
+    row: sqlite3.Row,
+    *,
+    allow_unnormalized_relations: bool = DEFAULT_ALLOW_UNNORMALIZED_RELATIONS,
+) -> dict[str, Any]:
     relation = _row_dict(row)
-    missing = _mr_readiness_reasons(relation)
+    missing = _mr_readiness_reasons(
+        relation,
+        allow_unnormalized_relations=allow_unnormalized_relations,
+    )
     relation["mr_readiness"] = "ready" if not missing else "not_ready"
     relation["mr_readiness_reasons"] = missing
+    relation["allow_unnormalized_relations"] = allow_unnormalized_relations
     return relation
 
 
-def _mr_readiness_reasons(relation: dict[str, Any]) -> list[str]:
+def _mr_readiness_reasons(
+    relation: dict[str, Any],
+    *,
+    allow_unnormalized_relations: bool = DEFAULT_ALLOW_UNNORMALIZED_RELATIONS,
+) -> list[str]:
     missing: list[str] = []
-    if not _has_text(relation.get("exposure_normalized_name")):
+    if (
+        not allow_unnormalized_relations
+        and not _has_text(relation.get("exposure_normalized_name"))
+    ):
         missing.append("missing exposure normalization")
-    if not _has_text(relation.get("outcome_normalized_name")):
+    if (
+        not allow_unnormalized_relations
+        and not _has_text(relation.get("outcome_normalized_name"))
+    ):
         missing.append("missing outcome normalization")
     if _looks_like_intervention_or_drug(relation.get("exposure_text")):
         missing.append("exposure looks intervention/drug-like; run manually")
@@ -1923,6 +2672,17 @@ def _bounded_evidence_context_worker_count(value: int | None) -> int:
     except (TypeError, ValueError):
         parsed = DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS
     return max(1, min(parsed, MAX_EVIDENCE_CONTEXT_BATCH_WORKERS))
+
+
+def _ai_gilda_max_workers(config: dict[str, Any]) -> int:
+    try:
+        return int(
+            config.get("entity_normalization", {})
+            .get("ai_gilda", {})
+            .get("max_workers", 16)
+        )
+    except (TypeError, ValueError):
+        return 16
 
 
 def _stale_cutoff(stale_after_hours: int) -> str:

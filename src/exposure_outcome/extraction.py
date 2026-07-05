@@ -40,6 +40,7 @@ def extract_exposure_outcome_relations(
     persist: bool = True,
     model_name: str | None = None,
     literature_id: int | None = None,
+    literature_ids: list[int] | None = None,
     project_root: Path | None = None,
 ) -> ExtractionResult:
     """Extract directional exposure/outcome relations from database or plain text input."""
@@ -82,6 +83,7 @@ def extract_exposure_outcome_relations(
                 persist=persist,
                 model_name=model_name,
                 literature_id=literature_id,
+                literature_ids=literature_ids,
             )
 
     return _extract_from_database(
@@ -99,6 +101,7 @@ def extract_exposure_outcome_relations(
         persist=persist,
         model_name=model_name,
         literature_id=literature_id,
+        literature_ids=literature_ids,
     )
 
 
@@ -152,10 +155,15 @@ def _extract_from_database(
     persist: bool,
     model_name: str | None,
     literature_id: int | None,
+    literature_ids: list[int] | None,
 ) -> ExtractionResult:
     """Run extraction against an open database connection."""
     initialize_extraction_schema(connection)
-    text_units = load_extraction_records(connection, literature_id=literature_id)
+    text_units = load_extraction_records(
+        connection,
+        literature_id=literature_id,
+        literature_ids=literature_ids,
+    )
 
     if not persist:
         result = run_extractor(

@@ -1,0 +1,102 @@
+@startuml full-pipeline-runner-activity
+title Full Pipeline Runner Activity
+
+start
+
+:User submits Full Pipeline form\nfrom WebUI;
+:Create pipeline_runs row\nstatus = created;
+:Queue background worker;
+
+:Mark pipeline run running;
+
+:Run literature retrieval stage;
+:Store literature records;
+:Record stage output\nrecord_count and literature_ids;
+if (Literature stage succeeded?) then (yes)
+  :Continue;
+else (no)
+  :Mark stage failed;
+  :Mark pipeline_runs failed;
+  stop
+endif
+
+:Run database extraction stage;
+:Create extraction_run;
+:Extract only retrieved\nliterature_ids;
+:Store entities, relations,\nand evidence spans;
+:Record extraction_run_id\nand relation_count;
+if (Extraction stage succeeded?) then (yes)
+  :Continue;
+else (no)
+  :Mark stage failed;
+  :Mark pipeline_runs failed;
+  stop
+endif
+
+if (Normalization enabled?) then (yes)
+  :Run entity normalization stage;
+  :Store normalization_run\nand entity_normalizations;
+  :Record normalization_count;
+else (no)
+  :Record normalization stage\nas skipped output;
+endif
+if (Normalization stage succeeded?) then (yes)
+  :Continue;
+else (no)
+  :Mark stage failed;
+  :Mark pipeline_runs failed;
+  stop
+endif
+
+:Run MR-ready filtering stage;
+:Load relations for extraction_run;
+:Filter relations with accepted\nexposure/outcome normalizations\nand trait-like text;
+:Record ready_relation_ids\nand skipped_count;
+if (MR-ready filtering succeeded?) then (yes)
+  :Continue;
+else (no)
+  :Mark stage failed;
+  :Mark pipeline_runs failed;
+  stop
+endif
+
+if (Any MR-ready relation?) then (yes)
+  :Run MR batch stage serially;
+  repeat
+    :Run existing single-relation\nMR workflow;
+    :Record MR run success\nor failure per relation;
+  repeat while (More ready relations?) is (yes) not (no)
+else (no)
+  :Record MR batch stage\nas skipped output;
+endif
+if (MR batch stage succeeded?) then (yes)
+  :Continue;
+else (no)
+  :Mark stage failed;
+  :Mark pipeline_runs failed;
+  stop
+endif
+
+if (Evidence Context enabled\nand completed MR runs exist?) then (yes)
+  :Run Evidence Context stage serially;
+  repeat
+    :Create evidence-context check;
+    :Run existing single-check\nEvidence Context workflow;
+    :Record check success\nor failure per MR run;
+  repeat while (More completed MR runs?) is (yes) not (no)
+else (no)
+  :Record Evidence Context stage\nas skipped output;
+endif
+if (Evidence Context stage succeeded?) then (yes)
+  :Continue;
+else (no)
+  :Mark stage failed;
+  :Mark pipeline_runs failed;
+  stop
+endif
+
+:Build final summary;
+:Mark pipeline_runs completed;
+stop
+
+@enduml

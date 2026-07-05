@@ -281,6 +281,34 @@ entity "mr_evidence_context_items" as mr_evidence_context_items {
   UNIQUE(check_id, literature_id)
 }
 
+entity "pipeline_runs" as pipeline_runs {
+  * id : INTEGER <<PK>>
+  --
+  status : TEXT <<INDEX>>
+  config_json : TEXT
+  summary_json : TEXT
+  failure_message : TEXT
+  created_at : TEXT <<INDEX>>
+  started_at : TEXT
+  finished_at : TEXT
+}
+
+entity "pipeline_stage_runs" as pipeline_stage_runs {
+  * id : INTEGER <<PK>>
+  --
+  pipeline_run_id : INTEGER <<FK, INDEX>>
+  stage_name : TEXT <<INDEX>>
+  stage_order : INTEGER
+  status : TEXT <<INDEX>>
+  input_json : TEXT
+  output_json : TEXT
+  failure_message : TEXT
+  started_at : TEXT
+  finished_at : TEXT
+  --
+  UNIQUE(pipeline_run_id, stage_order)
+}
+
 literature_records ||--|{ literature_sections : contains
 literature_records ||--o{ literature_authorships : has
 authors ||--o{ literature_authorships : writes
@@ -306,5 +334,6 @@ mr_runs ||--o{ mr_results : produces
 mr_runs ||--o{ mr_evidence_context_checks : evaluated_by
 mr_evidence_context_checks ||--o{ mr_evidence_context_items : contains
 literature_records ||--o{ mr_evidence_context_items : evidence_for
+pipeline_runs ||--o{ pipeline_stage_runs : records_stage
 
 @enduml
