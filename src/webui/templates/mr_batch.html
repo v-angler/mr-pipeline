@@ -64,7 +64,13 @@
     <div class="form-row">
       <label>
         Candidate limit
-        <input type="number" name="max_candidates" min="0" max="100" value="{{ max_candidates }}">
+        <input id="candidate-limit" type="hidden" name="max_candidates" value="{{ max_candidates }}">
+        <input
+          id="candidate-limit-display"
+          type="text"
+          inputmode="numeric"
+          value="{% if max_candidates|int <= 0 %}unlimited{% else %}{{ max_candidates }}{% endif %}"
+        >
       </label>
       <label>
         Max results per query
@@ -211,33 +217,43 @@
     if (!form) {
       return;
     }
-    var limitInput = document.getElementById("relation-limit");
-    var limitDisplay = document.getElementById("relation-limit-display");
-    function syncRelationLimit() {
-      if (!limitInput || !limitDisplay) {
+    function syncUnlimitedNumber(inputId, displayId, maxValue) {
+      var valueInput = document.getElementById(inputId);
+      var valueDisplay = document.getElementById(displayId);
+      if (!valueInput || !valueDisplay) {
         return;
       }
-      var value = limitDisplay.value.trim().toLowerCase();
+      var value = valueDisplay.value.trim().toLowerCase();
       if (!value || value === "0" || value === "unlimited") {
-        limitInput.value = "0";
+        valueInput.value = "0";
         return;
       }
       var parsed = parseInt(value, 10);
       if (Number.isFinite(parsed) && parsed > 0) {
-        limitInput.value = String(Math.min(parsed, 500));
+        valueInput.value = String(Math.min(parsed, maxValue));
       }
     }
-    if (limitDisplay) {
-      limitDisplay.addEventListener("input", syncRelationLimit);
-      limitDisplay.addEventListener("blur", function () {
-        syncRelationLimit();
-        if (limitInput && limitInput.value === "0") {
-          limitDisplay.value = "unlimited";
+    function bindUnlimitedNumber(inputId, displayId, maxValue) {
+      var valueInput = document.getElementById(inputId);
+      var valueDisplay = document.getElementById(displayId);
+      if (!valueDisplay) {
+        return;
+      }
+      valueDisplay.addEventListener("input", function () {
+        syncUnlimitedNumber(inputId, displayId, maxValue);
+      });
+      valueDisplay.addEventListener("blur", function () {
+        syncUnlimitedNumber(inputId, displayId, maxValue);
+        if (valueInput && valueInput.value === "0") {
+          valueDisplay.value = "unlimited";
         }
       });
     }
+    bindUnlimitedNumber("relation-limit", "relation-limit-display", 500);
+    bindUnlimitedNumber("candidate-limit", "candidate-limit-display", 100);
     form.addEventListener("submit", function () {
-      syncRelationLimit();
+      syncUnlimitedNumber("relation-limit", "relation-limit-display", 500);
+      syncUnlimitedNumber("candidate-limit", "candidate-limit-display", 100);
       var runningNotice = document.getElementById("mr-batch-running");
       var submitButton = document.getElementById("mr-batch-submit");
       if (runningNotice) {

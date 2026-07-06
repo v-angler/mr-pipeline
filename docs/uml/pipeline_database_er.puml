@@ -64,6 +64,30 @@ entity "literature_terms" as literature_terms {
   UNIQUE(literature_id, term_type, term)
 }
 
+entity "literature_retrieval_runs" as literature_retrieval_runs {
+  * id : INTEGER <<PK>>
+  --
+  source_type : TEXT
+  source_id : INTEGER
+  query : TEXT
+  max_records : INTEGER
+  record_count : INTEGER
+  created_at : TEXT <<INDEX>>
+  --
+  UNIQUE(source_type, source_id)
+}
+
+entity "literature_retrieval_run_records" as literature_retrieval_run_records {
+  * id : INTEGER <<PK>>
+  --
+  retrieval_run_id : INTEGER <<FK, INDEX>>
+  literature_id : INTEGER <<FK, INDEX>>
+  record_order : INTEGER
+  --
+  UNIQUE(retrieval_run_id, literature_id)
+  UNIQUE(retrieval_run_id, record_order)
+}
+
 entity "extraction_configs" as extraction_configs {
   * id : INTEGER <<PK>>
   --
@@ -313,6 +337,8 @@ literature_records ||--|{ literature_sections : contains
 literature_records ||--o{ literature_authorships : has
 authors ||--o{ literature_authorships : writes
 literature_records ||--o{ literature_terms : has
+literature_retrieval_runs ||--o{ literature_retrieval_run_records : includes
+literature_records ||--o{ literature_retrieval_run_records : selected_by
 extraction_configs ||--o{ extraction_runs : configures
 extraction_runs ||--o{ extracted_entities : extracts
 extraction_runs ||--o{ exposure_outcome_relations : produces

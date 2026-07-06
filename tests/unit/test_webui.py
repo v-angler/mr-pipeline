@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import threading
 from pathlib import Path
@@ -51,7 +52,12 @@ from mr_evidence_context import (
     create_evidence_context_item,
     initialize_evidence_context_schema,
 )
-from storage.literature import initialize_literature_schema, upsert_literature_record
+from pipeline_runner import create_pipeline_run, initialize_pipeline_schema
+from storage.literature import (
+    create_literature_retrieval_run,
+    initialize_literature_schema,
+    upsert_literature_record,
+)
 import webui.services as webui_services
 from webui.app import create_app
 from webui.services import dashboard_data, database_page_data
@@ -1010,6 +1016,45 @@ def test_webui_database_extraction_passes_literature_filter(tmp_path, monkeypatc
     assert captured == {"literature_id": 3, "persist": True}
 
 
+def test_webui_database_extraction_passes_literature_retrieval_run_filter(
+    tmp_path,
+    monkeypatch,
+):
+    literature_id = _write_literature_database(tmp_path)
+    retrieval_run_id = _write_literature_retrieval_run(
+        tmp_path,
+        literature_ids=[literature_id],
+    )
+    captured = {}
+
+    def fake_extract_exposure_outcome_relations(connection, **kwargs):
+        captured["literature_id"] = kwargs["literature_id"]
+        captured["literature_ids"] = kwargs["literature_ids"]
+        captured["persist"] = kwargs["persist"]
+        return ExtractionResult(run_id=7)
+
+    monkeypatch.setattr(
+        webui_services,
+        "extract_exposure_outcome_relations",
+        fake_extract_exposure_outcome_relations,
+    )
+
+    result = webui_services.run_database_extraction(
+        tmp_path,
+        method_type="rule_based",
+        min_confidence=0.5,
+        use_default_terms=True,
+        literature_retrieval_run_id=retrieval_run_id,
+    )
+
+    assert result["run_id"] == 7
+    assert captured == {
+        "literature_id": None,
+        "literature_ids": [literature_id],
+        "persist": True,
+    }
+
+
 def test_webui_literature_detail_links_to_extraction(tmp_path):
     literature_id = _write_literature_database(tmp_path)
     app = create_app(project_root=tmp_path, start_datasette=False)
@@ -1051,6 +1096,129 @@ def test_webui_database_extraction_page_targets_one_literature_record(tmp_path):
             assert "Gut microbiota affects serum urate." not in response.text
 
     asyncio.run(request_page())
+
+
+def test_webui_database_extraction_page_can_target_literature_retrieval_run(
+    tmp_path,
+):
+    literature_id = _write_literature_database(tmp_path)
+    retrieval_run_id = _write_literature_retrieval_run(
+        tmp_path,
+        query="phosphorus bone density",
+        literature_ids=[literature_id],
+    )
+    app = create_app(project_root=tmp_path, start_datasette=False)
+
+    async def request_page():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get(
+                "/extraction/database?"
+                f"literature_retrieval_run_id={retrieval_run_id}"
+            )
+            assert response.status_code == 200
+            assert "Extraction scope" in response.text
+            assert "All stored literature" in response.text
+            assert f"Retrieval #{retrieval_run_id}" in response.text
+            assert "phosphorus bone density" in response.text
+            assert f'value="{retrieval_run_id}" selected' in response.text
+
+    asyncio.run(request_page())
+
+
+def test_literature_retrieval_records_saved_run_for_extraction(
+    tmp_path,
+    monkeypatch,
+):
+    literature_id = _write_literature_database(tmp_path)
+    record = LiteratureRecord(
+        pmid="1",
+        pmcid=None,
+        doi=None,
+        title="Article 1",
+        available_text_level="abstract",
+        source_database="pubmed",
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "retrieve_literature",
+        lambda *args, **kwargs: [record],
+    )
+
+    result = webui_services.retrieve_literature_from_form(
+        tmp_path,
+        query="gut microbiota",
+        max_records=5,
+        save_to_database=True,
+    )
+
+    assert result["literature_ids"] == [literature_id]
+    assert result["literature_retrieval_run_id"] is not None
+    runs = webui_services.list_literature_retrieval_runs(tmp_path)
+    assert runs[0]["id"] == result["literature_retrieval_run_id"]
+    assert runs[0]["query"] == "gut microbiota"
+
+
+def test_literature_retrieval_runs_backfill_from_pipeline_stage(tmp_path):
+    literature_id = _write_literature_database(tmp_path)
+    connection = sqlite3.connect(tmp_path / "data/pipeline.db")
+    try:
+        initialize_pipeline_schema(connection)
+        pipeline_run_id = create_pipeline_run(
+            connection,
+            config={"literature": {"query": "Alzheimer's disease"}},
+        )
+        connection.execute(
+            """
+            INSERT INTO pipeline_stage_runs (
+                pipeline_run_id,
+                stage_name,
+                stage_order,
+                status,
+                input_json,
+                output_json,
+                started_at,
+                finished_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                pipeline_run_id,
+                "literature_retrieval",
+                1,
+                "completed",
+                "{}",
+                json.dumps(
+                    {
+                        "query": "Alzheimer's disease",
+                        "record_count": 1,
+                        "literature_ids": [literature_id],
+                    }
+                ),
+                "2026-07-06T00:00:00+00:00",
+                "2026-07-06T00:00:01+00:00",
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    runs = webui_services.list_literature_retrieval_runs(tmp_path)
+    pipeline_runs = [
+        run for run in runs if run["source_type"] == "pipeline_run"
+    ]
+    ids = webui_services.literature_ids_for_retrieval_run(
+        tmp_path,
+        int(pipeline_runs[0]["id"]),
+    )
+    rerun_count = len(webui_services.list_literature_retrieval_runs(tmp_path))
+
+    assert len(pipeline_runs) == 1
+    assert pipeline_runs[0]["source_id"] == pipeline_run_id
+    assert pipeline_runs[0]["query"] == "Alzheimer's disease"
+    assert ids == [literature_id]
+    assert rerun_count == len(runs)
 
 
 def test_webui_mr_analysis_form_keeps_advanced_fields_blank(tmp_path):
@@ -1408,9 +1576,10 @@ def test_webui_mr_batch_page_renders_scope_and_controls(tmp_path):
             assert 'value="unlimited"' in response.text
             assert "0 = unlimited" not in response.text
             assert 'name="max_workers" value="4"' in response.text
-            assert 'name="max_candidates" min="0" max="100" value="20"' in (
+            assert 'type="hidden" name="max_candidates" value="0"' in (
                 response.text
             )
+            assert 'id="candidate-limit-display"' in response.text
             assert (
                 'name="max_results_per_query" min="1" max="100" value="20"'
                 in response.text
@@ -1831,6 +2000,25 @@ def _write_literature_database(project_root: Path) -> int:
     )
     connection.close()
     return literature_id
+
+
+def _write_literature_retrieval_run(
+    project_root: Path,
+    *,
+    query: str = "gut microbiota",
+    literature_ids: list[int],
+) -> int:
+    connection = sqlite3.connect(project_root / "data/pipeline.db")
+    try:
+        initialize_literature_schema(connection)
+        return create_literature_retrieval_run(
+            connection,
+            query=query,
+            max_records=len(literature_ids),
+            literature_ids=literature_ids,
+        )
+    finally:
+        connection.close()
 
 
 def _write_evidence_context_database(project_root: Path) -> int:

@@ -69,6 +69,28 @@ def initialize_literature_schema(connection: sqlite3.Connection) -> None:
             UNIQUE (literature_id, term_type, term)
         );
 
+        CREATE TABLE IF NOT EXISTS literature_retrieval_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_type TEXT,
+            source_id INTEGER,
+            query TEXT NOT NULL,
+            max_records INTEGER NOT NULL,
+            record_count INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (source_type, source_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS literature_retrieval_run_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            retrieval_run_id INTEGER NOT NULL,
+            literature_id INTEGER NOT NULL,
+            record_order INTEGER NOT NULL,
+            FOREIGN KEY (retrieval_run_id) REFERENCES literature_retrieval_runs(id) ON DELETE CASCADE,
+            FOREIGN KEY (literature_id) REFERENCES literature_records(id) ON DELETE CASCADE,
+            UNIQUE (retrieval_run_id, literature_id),
+            UNIQUE (retrieval_run_id, record_order)
+        );
+
         CREATE INDEX IF NOT EXISTS idx_literature_sections_literature_id_order
         ON literature_sections(literature_id, section_order);
 
@@ -86,9 +108,84 @@ def initialize_literature_schema(connection: sqlite3.Connection) -> None:
 
         CREATE INDEX IF NOT EXISTS idx_literature_terms_literature_id_type
         ON literature_terms(literature_id, term_type);
+
+        CREATE INDEX IF NOT EXISTS idx_literature_retrieval_runs_created_at
+        ON literature_retrieval_runs(created_at);
+
+        CREATE INDEX IF NOT EXISTS idx_literature_retrieval_run_records_run_id
+        ON literature_retrieval_run_records(retrieval_run_id);
+
+        CREATE INDEX IF NOT EXISTS idx_literature_retrieval_run_records_literature_id
+        ON literature_retrieval_run_records(literature_id);
         """
     )
+    _ensure_column(
+        connection,
+        table_name="literature_retrieval_runs",
+        column_name="source_type",
+        column_definition="TEXT",
+    )
+    _ensure_column(
+        connection,
+        table_name="literature_retrieval_runs",
+        column_name="source_id",
+        column_definition="INTEGER",
+    )
     connection.commit()
+
+
+def create_literature_retrieval_run(
+    connection: sqlite3.Connection,
+    *,
+    query: str,
+    max_records: int,
+    literature_ids: list[int],
+    source_type: str | None = None,
+    source_id: int | None = None,
+    created_at: str | None = None,
+) -> int:
+    """Persist the set of literature records returned by one retrieval request."""
+    if source_type is not None and source_id is not None:
+        existing = connection.execute(
+            """
+            SELECT id
+            FROM literature_retrieval_runs
+            WHERE source_type = ? AND source_id = ?
+            """,
+            (source_type, int(source_id)),
+        ).fetchone()
+        if existing is not None:
+            return int(existing[0])
+    now = created_at or datetime.now(timezone.utc).isoformat()
+    cursor = connection.execute(
+        """
+        INSERT INTO literature_retrieval_runs (
+            source_type, source_id, query, max_records, record_count, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            source_type,
+            int(source_id) if source_id is not None else None,
+            query,
+            int(max_records),
+            len(literature_ids),
+            now,
+        ),
+    )
+    run_id = int(cursor.lastrowid)
+    connection.executemany(
+        """
+        INSERT INTO literature_retrieval_run_records (
+            retrieval_run_id, literature_id, record_order
+        ) VALUES (?, ?, ?)
+        """,
+        [
+            (run_id, int(literature_id), index)
+            for index, literature_id in enumerate(literature_ids, start=1)
+        ],
+    )
+    connection.commit()
+    return run_id
 
 
 def upsert_literature_record(connection: sqlite3.Connection, record: LiteratureRecord) -> int:
@@ -159,6 +256,23 @@ def _find_existing_literature_id(
         values,
     ).fetchone()
     return int(row[0]) if row else None
+
+
+def _ensure_column(
+    connection: sqlite3.Connection,
+    *,
+    table_name: str,
+    column_name: str,
+    column_definition: str,
+) -> None:
+    columns = {
+        row[1]
+        for row in connection.execute(f"PRAGMA table_info({table_name})").fetchall()
+    }
+    if column_name not in columns:
+        connection.execute(
+            f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_definition}"
+        )
 
 
 def _replace_child_rows(

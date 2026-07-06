@@ -33,6 +33,12 @@
       <h2>Retrieved Records</h2>
       <span>{{ result.record_count }} records</span>
     </div>
+    {% if result.literature_retrieval_run_id %}
+      <p class="meta">
+        Saved as retrieval #{{ result.literature_retrieval_run_id }}.
+        <a href="/extraction/database?literature_retrieval_run_id={{ result.literature_retrieval_run_id }}">Open in Database Extraction</a>
+      </p>
+    {% endif %}
     {% if result.records %}
       <table>
         <thead>
@@ -62,4 +68,3 @@
   </section>
 {% endif %}
 {% endblock %}
-

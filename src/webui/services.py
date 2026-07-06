@@ -54,7 +54,10 @@ from pipeline_runner import (
 )
 from pipeline_config import load_config
 from storage.database import connect_database
-from storage.literature import initialize_literature_schema
+from storage.literature import (
+    create_literature_retrieval_run,
+    initialize_literature_schema,
+)
 
 DEFAULT_DATASETTE_URL = "http://127.0.0.1:8001"
 DEFAULT_MR_BATCH_RELATION_LIMIT = 0
@@ -209,11 +212,22 @@ def retrieve_literature_from_form(
         if save_to_database
         else []
     )
+    literature_retrieval_run_id = (
+        _store_literature_retrieval_run(
+            project_root,
+            query=query,
+            max_records=max_records,
+            literature_ids=literature_ids,
+        )
+        if save_to_database
+        else None
+    )
     return {
         "query": query,
         "record_count": len(records),
         "saved": save_to_database,
         "literature_ids": literature_ids,
+        "literature_retrieval_run_id": literature_retrieval_run_id,
         "records": [
             {
                 "pmid": record.pmid,
@@ -270,6 +284,139 @@ def _stored_literature_ids_for_records(
         return ids
     finally:
         connection.close()
+
+
+def _store_literature_retrieval_run(
+    project_root: Path,
+    *,
+    query: str,
+    max_records: int,
+    literature_ids: list[int],
+) -> int | None:
+    if not literature_ids:
+        return None
+    with _write_connection(project_root) as connection:
+        initialize_literature_schema(connection)
+        return create_literature_retrieval_run(
+            connection,
+            query=query,
+            max_records=max_records,
+            literature_ids=literature_ids,
+            source_type="webui",
+        )
+
+
+def list_literature_retrieval_runs(
+    project_root: Path,
+    *,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Return recent saved literature retrieval batches."""
+    _sync_literature_retrieval_runs(project_root)
+    connection = _connect_existing(project_root)
+    if connection is None:
+        return []
+    try:
+        if not _table_exists(connection, "literature_retrieval_runs"):
+            return []
+        rows = _safe_fetchall(
+            connection,
+            """
+            SELECT
+                literature_retrieval_runs.id,
+                literature_retrieval_runs.source_type,
+                literature_retrieval_runs.source_id,
+                literature_retrieval_runs.query,
+                literature_retrieval_runs.max_records,
+                literature_retrieval_runs.record_count,
+                literature_retrieval_runs.created_at,
+                COUNT(literature_retrieval_run_records.literature_id) AS saved_count
+            FROM literature_retrieval_runs
+            LEFT JOIN literature_retrieval_run_records
+                ON literature_retrieval_run_records.retrieval_run_id =
+                   literature_retrieval_runs.id
+            GROUP BY literature_retrieval_runs.id
+            ORDER BY literature_retrieval_runs.id DESC
+            LIMIT ?
+            """,
+            (max(1, int(limit)),),
+        )
+        return [_row_dict(row) for row in rows]
+    finally:
+        connection.close()
+
+
+def literature_ids_for_retrieval_run(
+    project_root: Path,
+    retrieval_run_id: int,
+) -> list[int]:
+    """Return literature IDs stored for one retrieval batch."""
+    _sync_literature_retrieval_runs(project_root)
+    connection = _connect_existing(project_root)
+    if connection is None:
+        return []
+    try:
+        if not _table_exists(connection, "literature_retrieval_run_records"):
+            return []
+        rows = _safe_fetchall(
+            connection,
+            """
+            SELECT literature_id
+            FROM literature_retrieval_run_records
+            WHERE retrieval_run_id = ?
+            ORDER BY record_order
+            """,
+            (retrieval_run_id,),
+        )
+        return [int(row["literature_id"]) for row in rows]
+    finally:
+        connection.close()
+
+
+def _sync_literature_retrieval_runs(project_root: Path) -> None:
+    """Ensure retrieval-run tables exist and backfill legacy pipeline retrievals."""
+    existing_connection = _connect_existing(project_root)
+    if existing_connection is None:
+        return
+    existing_connection.close()
+    with _write_connection(project_root) as connection:
+        initialize_literature_schema(connection)
+        if not _table_exists(connection, "pipeline_stage_runs"):
+            return
+        stages = _safe_fetchall(
+            connection,
+            """
+            SELECT
+                id,
+                pipeline_run_id,
+                output_json,
+                started_at,
+                finished_at
+            FROM pipeline_stage_runs
+            WHERE stage_name = 'literature_retrieval'
+              AND status = 'completed'
+            ORDER BY id
+            """,
+        )
+        for stage in stages:
+            output = _json_loads_mapping(stage["output_json"])
+            literature_ids = [
+                int(value)
+                for value in output.get("literature_ids", [])
+                if value is not None
+            ]
+            if not literature_ids:
+                continue
+            query = str(output.get("query") or "pipeline literature retrieval")
+            create_literature_retrieval_run(
+                connection,
+                query=query,
+                max_records=int(output.get("record_count") or len(literature_ids)),
+                literature_ids=literature_ids,
+                source_type="pipeline_run",
+                source_id=int(stage["pipeline_run_id"]),
+                created_at=stage["finished_at"] or stage["started_at"],
+            )
 
 
 def list_literature_records(
@@ -478,9 +625,25 @@ def run_database_extraction(
     normalization_method_type: str = "noop",
     normalization_max_workers: int | None = None,
     literature_id: int | None = None,
+    literature_retrieval_run_id: int | None = None,
     literature_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """Run persisted extraction against stored literature sections."""
+    if literature_retrieval_run_id is not None:
+        if literature_id is not None or literature_ids is not None:
+            raise ValueError(
+                "Use either literature_id, literature_retrieval_run_id, "
+                "or literature_ids."
+            )
+        literature_ids = literature_ids_for_retrieval_run(
+            project_root,
+            literature_retrieval_run_id,
+        )
+        if not literature_ids:
+            raise ValueError(
+                f"Literature retrieval run {literature_retrieval_run_id} "
+                "has no saved literature records."
+            )
     config = load_runtime_config(project_root)
     normalization_config = _normalization_config(
         config,

@@ -30,6 +30,19 @@
   <form class="tool-form" method="post" action="/extraction/database" data-running-message="Running database extraction...">
     {% if literature_source %}
       <input type="hidden" name="literature_id" value="{{ literature_source.id }}">
+    {% else %}
+      <label>
+        Extraction scope
+        <select name="literature_retrieval_run_id">
+          <option value="">All stored literature</option>
+          {% for run in literature_retrieval_runs %}
+            <option value="{{ run.id }}" {% if literature_retrieval_run_id == run.id %}selected{% endif %}>
+              {% if run.source_type == "pipeline_run" %}Full Pipeline #{{ run.source_id }}{% else %}Retrieval #{{ run.id }}{% endif %}
+              · {{ run.saved_count }} records · {{ run.query }}
+            </option>
+          {% endfor %}
+        </select>
+      </label>
     {% endif %}
     {% include "partials/extraction_options.html" %}
     <label class="check-row">

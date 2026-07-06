@@ -118,10 +118,14 @@ async def literature_detail(request: Request, record_id: int) -> HTMLResponse:
 async def extraction_form(
     request: Request,
     literature_id: int | None = Query(None),
+    literature_retrieval_run_id: int | None = Query(None),
     message: str | None = None,
 ) -> HTMLResponse:
     """Render persisted database extraction controls."""
-    extra: dict[str, Any] = {"message": message}
+    extra: dict[str, Any] = {
+        "message": message,
+        "literature_retrieval_run_id": literature_retrieval_run_id,
+    }
     if literature_id is not None:
         source = services.literature_extraction_source(
             _project_root(request), literature_id
@@ -146,10 +150,16 @@ async def extraction_form(
 async def extraction_database_form(
     request: Request,
     literature_id: int | None = Query(None),
+    literature_retrieval_run_id: int | None = Query(None),
     message: str | None = None,
 ) -> HTMLResponse:
     """Render persisted database extraction controls."""
-    return await extraction_form(request, literature_id=literature_id, message=message)
+    return await extraction_form(
+        request,
+        literature_id=literature_id,
+        literature_retrieval_run_id=literature_retrieval_run_id,
+        message=message,
+    )
 
 
 @router.get("/extraction/plain-text", response_class=HTMLResponse)
@@ -214,6 +224,7 @@ async def extraction_plain_text_submit(
 async def extraction_database_submit(
     request: Request,
     literature_id: int | None = Form(None),
+    literature_retrieval_run_id: str = Form(""),
     method_type: str = Form("rule_based"),
     min_confidence: float = Form(0.5),
     use_default_terms: bool = Form(False),
@@ -224,6 +235,9 @@ async def extraction_database_submit(
     normalization_max_workers: int = Form(16),
 ) -> RedirectResponse:
     """Run persisted extraction against stored sections."""
+    parsed_literature_retrieval_run_id = _optional_int_form(
+        literature_retrieval_run_id
+    )
     try:
         result = services.run_database_extraction(
             _project_root(request),
@@ -236,6 +250,7 @@ async def extraction_database_submit(
             normalization_method_type=normalization_method_type,
             normalization_max_workers=normalization_max_workers,
             literature_id=literature_id,
+            literature_retrieval_run_id=parsed_literature_retrieval_run_id,
         )
         message = (
             f"Extraction run {result['run_id']} completed with "
@@ -243,11 +258,15 @@ async def extraction_database_submit(
         )
         return _redirect("/runs", message=message)
     except Exception as error:
-        target = (
-            f"/extraction/database?literature_id={literature_id}"
-            if literature_id is not None
-            else "/extraction/database"
-        )
+        if literature_id is not None:
+            target = f"/extraction/database?literature_id={literature_id}"
+        elif parsed_literature_retrieval_run_id is not None:
+            target = (
+                "/extraction/database?"
+                f"literature_retrieval_run_id={parsed_literature_retrieval_run_id}"
+            )
+        else:
+            target = "/extraction/database"
         return _redirect(target, error=str(error))
 
 
@@ -505,7 +524,7 @@ async def mr_batch_submit(
     population: str = Form(""),
     max_generated_queries: str = Form(""),
     max_refinement_rounds: str = Form(""),
-    max_candidates: str = Form(""),
+    max_candidates: str = Form("0"),
     max_results_per_query: str = Form(""),
     max_workers: int = Form(services.DEFAULT_MR_BATCH_WORKERS),
     allow_unnormalized_relations: bool = Form(
@@ -786,6 +805,11 @@ def _render_extraction(
         "exposure_terms": "",
         "outcome_terms": "",
         "normalization_max_workers": _ai_gilda_max_workers(runtime_config),
+        "literature_retrieval_run_id": None,
+        "literature_retrieval_runs": services.list_literature_retrieval_runs(
+            root,
+            limit=50,
+        ),
     }
     if extra:
         context.update(extra)
@@ -894,7 +918,7 @@ def _render_mr_batch(
         "max_refinement_rounds": runtime_config.get("gwas", {})
         .get("trait_search", {})
         .get("max_refinement_rounds", 3),
-        "max_candidates": services.DEFAULT_PIPELINE_MAX_CANDIDATES,
+        "max_candidates": 0,
         "max_results_per_query": services.DEFAULT_PIPELINE_MAX_RESULTS_PER_QUERY,
         "use_cache": True,
         "run_methods": False,
