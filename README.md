@@ -155,6 +155,10 @@ The project is expected to produce:
 - Only publicly available, summary-level data are used, minimizing privacy risks
 - Outputs are intended for research purposes only, not for clinical use
 
+## License
+
+This project is licensed under the Apache License 2.0. See [LICENSE](LICENSE).
+
 ## References
 
 - Davey Smith, G., & Ebrahim, S. (2003). 'Mendelian randomization': can genetic epidemiology contribute to understanding environmental determinants of disease? *International Journal of Epidemiology*, 32(1), 1-22.
