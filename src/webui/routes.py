@@ -501,6 +501,7 @@ async def mr_batch_form(
     allow_unnormalized_relations: bool = Query(
         services.DEFAULT_ALLOW_UNNORMALIZED_RELATIONS
     ),
+    skip_existing_mr_runs: bool = Query(services.DEFAULT_SKIP_EXISTING_MR_RUNS),
     message: str | None = None,
     error: str | None = None,
 ) -> HTMLResponse:
@@ -511,6 +512,7 @@ async def mr_batch_form(
         limit=limit,
         max_workers=max_workers,
         allow_unnormalized_relations=allow_unnormalized_relations,
+        skip_existing_mr_runs=skip_existing_mr_runs,
         extra={"message": message, "error": error},
     )
 
@@ -530,11 +532,13 @@ async def mr_batch_submit(
     allow_unnormalized_relations: bool = Form(
         services.DEFAULT_ALLOW_UNNORMALIZED_RELATIONS
     ),
+    rerun_existing_mr_runs: bool = Form(False),
     use_cache: bool = Form(False),
     run_methods: bool = Form(False),
 ) -> HTMLResponse:
     """Run MR analysis for MR-ready relations in the current scope."""
     parsed_extraction_run_id = _optional_int_form(extraction_run_id)
+    skip_existing_mr_runs = not rerun_existing_mr_runs
     form_values = {
         "dataset_pair_strategy": dataset_pair_strategy,
         "population": population,
@@ -542,6 +546,7 @@ async def mr_batch_submit(
         "max_refinement_rounds": max_refinement_rounds,
         "max_candidates": max_candidates,
         "max_results_per_query": max_results_per_query,
+        "skip_existing_mr_runs": skip_existing_mr_runs,
         "use_cache": use_cache,
         "run_methods": run_methods,
     }
@@ -560,6 +565,7 @@ async def mr_batch_submit(
             use_cache=use_cache,
             run_methods=run_methods,
             max_workers=max_workers,
+            skip_existing_mr_runs=skip_existing_mr_runs,
         )
         message = (
             "MR batch completed: "
@@ -573,6 +579,7 @@ async def mr_batch_submit(
             limit=limit,
             max_workers=max_workers,
             allow_unnormalized_relations=allow_unnormalized_relations,
+            skip_existing_mr_runs=skip_existing_mr_runs,
             extra={
                 "message": message,
                 "batch_result": batch_result,
@@ -586,6 +593,7 @@ async def mr_batch_submit(
             limit=limit,
             max_workers=max_workers,
             allow_unnormalized_relations=allow_unnormalized_relations,
+            skip_existing_mr_runs=skip_existing_mr_runs,
             extra={
                 "error": str(error),
                 **form_values,
@@ -596,6 +604,7 @@ async def mr_batch_submit(
 @router.get("/evidence-context-batch", response_class=HTMLResponse)
 async def evidence_context_batch_form(
     request: Request,
+    mr_batch_run_id: int | None = Query(None),
     limit: int = Query(50, ge=1, le=500),
     max_workers: int = Query(
         services.DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS,
@@ -608,6 +617,7 @@ async def evidence_context_batch_form(
     """Render Evidence Context batch controls."""
     return _render_evidence_context_batch(
         request,
+        mr_batch_run_id=mr_batch_run_id,
         limit=limit,
         max_workers=max_workers,
         extra={"message": message, "error": error},
@@ -617,14 +627,17 @@ async def evidence_context_batch_form(
 @router.post("/evidence-context-batch/run")
 async def evidence_context_batch_submit(
     request: Request,
+    mr_batch_run_id: str = Form(""),
     limit: int = Form(50),
     max_workers: int = Form(services.DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS),
 ) -> RedirectResponse:
     """Queue Evidence Context checks for completed MR runs."""
+    parsed_mr_batch_run_id = _optional_int_form(mr_batch_run_id)
     try:
         root = _project_root(request)
         result = services.start_mr_evidence_context_batch(
             root,
+            mr_batch_run_id=parsed_mr_batch_run_id,
             limit=limit,
             max_workers=max_workers,
         )
@@ -637,6 +650,7 @@ async def evidence_context_batch_submit(
             )
         return _redirect(
             "/evidence-context-batch",
+            mr_batch_run_id=result["mr_batch_run_id"],
             limit=limit,
             max_workers=result["max_workers"],
             message=f"Queued {result['queued_count']} evidence-context checks.",
@@ -644,6 +658,7 @@ async def evidence_context_batch_submit(
     except Exception as error:
         return _redirect(
             "/evidence-context-batch",
+            mr_batch_run_id=parsed_mr_batch_run_id,
             limit=limit,
             max_workers=max_workers,
             error=str(error),
@@ -896,6 +911,7 @@ def _render_mr_batch(
     limit: int,
     max_workers: int,
     allow_unnormalized_relations: bool = services.DEFAULT_ALLOW_UNNORMALIZED_RELATIONS,
+    skip_existing_mr_runs: bool = services.DEFAULT_SKIP_EXISTING_MR_RUNS,
     extra: dict[str, Any] | None = None,
 ) -> HTMLResponse:
     root = _project_root(request)
@@ -905,6 +921,7 @@ def _render_mr_batch(
         "limit": limit,
         "max_workers": max_workers,
         "allow_unnormalized_relations": allow_unnormalized_relations,
+        "skip_existing_mr_runs": skip_existing_mr_runs,
         "extraction_runs": services.list_extraction_runs(root, limit=100),
         "dataset_pair_strategy": runtime_config.get("mr", {}).get(
             "dataset_pair_strategy", "ai_best_match"
@@ -937,6 +954,7 @@ def _render_mr_batch(
 def _render_evidence_context_batch(
     request: Request,
     *,
+    mr_batch_run_id: int | None,
     limit: int,
     max_workers: int,
     extra: dict[str, Any] | None = None,
@@ -944,6 +962,7 @@ def _render_evidence_context_batch(
     root = _project_root(request)
     context = services.evidence_context_batch_page_data(
         root,
+        mr_batch_run_id=mr_batch_run_id,
         limit=limit,
         max_workers=max_workers,
     )

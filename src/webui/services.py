@@ -69,6 +69,7 @@ DEFAULT_PIPELINE_EVIDENCE_CONTEXT_LIMIT = 5
 DEFAULT_PIPELINE_MAX_CANDIDATES = 20
 DEFAULT_PIPELINE_MAX_RESULTS_PER_QUERY = 20
 DEFAULT_ALLOW_UNNORMALIZED_RELATIONS = False
+DEFAULT_SKIP_EXISTING_MR_RUNS = True
 DEFAULT_STALE_RUNNING_HOURS = 6
 MAX_MR_BATCH_WORKERS = 32
 MAX_EVIDENCE_CONTEXT_BATCH_WORKERS = 8
@@ -855,6 +856,7 @@ def run_mr_batch_from_relations(
     use_cache: bool = True,
     run_methods: bool = False,
     max_workers: int = DEFAULT_MR_BATCH_WORKERS,
+    skip_existing_mr_runs: bool = DEFAULT_SKIP_EXISTING_MR_RUNS,
 ) -> dict[str, Any]:
     """Run persisted MR analysis for MR-ready relations."""
     relations = list_relations(
@@ -866,7 +868,40 @@ def run_mr_batch_from_relations(
     ready_relations = [
         relation for relation in relations if relation.get("mr_readiness") == "ready"
     ]
+    existing_mr_run_ids_by_relation = (
+        _latest_mr_run_ids_by_relation(
+            project_root,
+            [int(relation["id"]) for relation in ready_relations],
+        )
+        if skip_existing_mr_runs
+        else {}
+    )
+    runnable_relations = [
+        relation
+        for relation in ready_relations
+        if int(relation["id"]) not in existing_mr_run_ids_by_relation
+    ]
     worker_count = _bounded_worker_count(max_workers)
+    batch_config = {
+        "extraction_run_id": extraction_run_id,
+        "limit": limit,
+        "allow_unnormalized_relations": allow_unnormalized_relations,
+        "dataset_pair_strategy": dataset_pair_strategy,
+        "population": population,
+        "max_generated_queries": max_generated_queries,
+        "max_refinement_rounds": max_refinement_rounds,
+        "max_candidates": max_candidates,
+        "max_results_per_query": max_results_per_query,
+        "use_cache": use_cache,
+        "run_methods": run_methods,
+        "max_workers": worker_count,
+        "skip_existing_mr_runs": skip_existing_mr_runs,
+    }
+    batch_run_id = _create_mr_batch_run(
+        project_root,
+        extraction_run_id=extraction_run_id,
+        config=batch_config,
+    )
 
     def run_one(relation: dict[str, Any]) -> dict[str, Any]:
         relation_id = int(relation["id"])
@@ -916,17 +951,39 @@ def run_mr_batch_from_relations(
             )
         return item
 
-    items: list[dict[str, Any] | None] = [None] * len(ready_relations)
-    if ready_relations:
+    runnable_items: list[dict[str, Any] | None] = [None] * len(runnable_relations)
+    if runnable_relations:
         with ThreadPoolExecutor(max_workers=worker_count) as executor:
             future_to_index = {
                 executor.submit(run_one, relation): index
-                for index, relation in enumerate(ready_relations)
+                for index, relation in enumerate(runnable_relations)
             }
             for future in as_completed(future_to_index):
-                items[future_to_index[future]] = future.result()
+                runnable_items[future_to_index[future]] = future.result()
 
-    completed_items = [item for item in items if item is not None]
+    runnable_items_by_relation = {
+        int(item["relation_id"]): item for item in runnable_items if item is not None
+    }
+    completed_items: list[dict[str, Any]] = []
+    for relation in ready_relations:
+        relation_id = int(relation["id"])
+        existing_mr_run_id = existing_mr_run_ids_by_relation.get(relation_id)
+        if existing_mr_run_id is not None:
+            completed_items.append(
+                {
+                    "relation_id": relation_id,
+                    "exposure_text": relation.get("exposure_text", ""),
+                    "outcome_text": relation.get("outcome_text", ""),
+                    "status": "skipped",
+                    "workflow_status": "existing_mr_run",
+                    "mr_run_id": existing_mr_run_id,
+                    "failure_reason": None,
+                    "failure_message": None,
+                }
+            )
+        elif relation_id in runnable_items_by_relation:
+            completed_items.append(runnable_items_by_relation[relation_id])
+
     success_count = sum(1 for item in completed_items if item["status"] == "success")
     failed_count = sum(1 for item in completed_items if item["status"] == "failed")
     workflow_completed_count = sum(
@@ -938,10 +995,17 @@ def run_mr_batch_from_relations(
         if item["status"] == "failed" or item.get("workflow_status") == "failed"
     )
 
-    return {
+    not_ready_skipped_count = len(relations) - len(ready_relations)
+    existing_mr_run_skipped_count = len(existing_mr_run_ids_by_relation)
+
+    result = {
+        "batch_run_id": batch_run_id,
         "scope_relation_count": len(relations),
         "ready_count": len(ready_relations),
-        "skipped_count": len(relations) - len(ready_relations),
+        "attempted_count": len(runnable_relations),
+        "not_ready_skipped_count": not_ready_skipped_count,
+        "existing_mr_run_skipped_count": existing_mr_run_skipped_count,
+        "skipped_count": not_ready_skipped_count + existing_mr_run_skipped_count,
         "success_count": success_count,
         "failed_count": failed_count,
         "workflow_completed_count": workflow_completed_count,
@@ -954,7 +1018,200 @@ def run_mr_batch_from_relations(
         "population": population,
         "run_methods": run_methods,
         "max_workers": worker_count,
+        "skip_existing_mr_runs": skip_existing_mr_runs,
     }
+    _finish_mr_batch_run(project_root, batch_run_id, result)
+    return result
+
+
+def _latest_mr_run_ids_by_relation(
+    project_root: Path,
+    relation_ids: list[int],
+) -> dict[int, int]:
+    """Return a reusable persisted MR run ID for each relation."""
+    if not relation_ids:
+        return {}
+    try:
+        connection = _connect_existing(project_root)
+    except (FileNotFoundError, KeyError, ValueError, sqlite3.Error):
+        return {}
+    if connection is None:
+        return {}
+    try:
+        if not _table_exists(connection, "mr_runs"):
+            return {}
+        found: dict[int, int] = {}
+        unique_relation_ids = sorted(set(relation_ids))
+        chunk_size = 900
+        for start in range(0, len(unique_relation_ids), chunk_size):
+            chunk = unique_relation_ids[start : start + chunk_size]
+            placeholders = ", ".join("?" for _ in chunk)
+            rows = _safe_fetchall(
+                connection,
+                f"""
+                SELECT relation_id, id AS mr_run_id, status
+                FROM mr_runs
+                WHERE relation_id IN ({placeholders})
+                ORDER BY
+                    relation_id,
+                    CASE WHEN status = 'completed' THEN 0 ELSE 1 END,
+                    id DESC
+                """,
+                tuple(chunk),
+            )
+            for row in rows:
+                if row["relation_id"] is None or row["mr_run_id"] is None:
+                    continue
+                relation_id = int(row["relation_id"])
+                if relation_id not in found:
+                    found[relation_id] = int(row["mr_run_id"])
+        return found
+    finally:
+        connection.close()
+
+
+def _initialize_mr_batch_schema(connection: sqlite3.Connection) -> None:
+    connection.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS mr_batch_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            extraction_run_id INTEGER,
+            status TEXT NOT NULL,
+            config_json TEXT NOT NULL,
+            summary_json TEXT NOT NULL DEFAULT '{}',
+            started_at TEXT NOT NULL,
+            finished_at TEXT,
+            FOREIGN KEY (extraction_run_id)
+                REFERENCES extraction_runs(id)
+                ON DELETE SET NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_mr_batch_runs_extraction_run_id
+            ON mr_batch_runs(extraction_run_id);
+        CREATE INDEX IF NOT EXISTS idx_mr_batch_runs_status
+            ON mr_batch_runs(status);
+        CREATE INDEX IF NOT EXISTS idx_mr_batch_runs_started_at
+            ON mr_batch_runs(started_at);
+
+        CREATE TABLE IF NOT EXISTS mr_batch_run_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            mr_batch_run_id INTEGER NOT NULL,
+            item_order INTEGER NOT NULL,
+            relation_id INTEGER NOT NULL,
+            mr_run_id INTEGER,
+            status TEXT NOT NULL,
+            workflow_status TEXT,
+            failure_reason TEXT,
+            failure_message TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (mr_batch_run_id)
+                REFERENCES mr_batch_runs(id)
+                ON DELETE CASCADE,
+            FOREIGN KEY (relation_id)
+                REFERENCES exposure_outcome_relations(id)
+                ON DELETE CASCADE,
+            FOREIGN KEY (mr_run_id)
+                REFERENCES mr_runs(id)
+                ON DELETE SET NULL,
+            UNIQUE(mr_batch_run_id, item_order)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_mr_batch_run_items_batch
+            ON mr_batch_run_items(mr_batch_run_id);
+        CREATE INDEX IF NOT EXISTS idx_mr_batch_run_items_relation
+            ON mr_batch_run_items(relation_id);
+        CREATE INDEX IF NOT EXISTS idx_mr_batch_run_items_mr_run
+            ON mr_batch_run_items(mr_run_id);
+        CREATE INDEX IF NOT EXISTS idx_mr_batch_run_items_status
+            ON mr_batch_run_items(status);
+        """
+    )
+    connection.commit()
+
+
+def _create_mr_batch_run(
+    project_root: Path,
+    *,
+    extraction_run_id: int | None,
+    config: dict[str, Any],
+) -> int | None:
+    try:
+        with _write_connection(project_root) as connection:
+            initialize_extraction_schema(connection)
+            initialize_mr_schema(connection)
+            _initialize_mr_batch_schema(connection)
+            cursor = connection.execute(
+                """
+                INSERT INTO mr_batch_runs (
+                    extraction_run_id, status, config_json, summary_json,
+                    started_at
+                )
+                VALUES (?, 'running', ?, '{}', ?)
+                """,
+                (
+                    extraction_run_id,
+                    json.dumps(config, sort_keys=True),
+                    _utc_now_iso(),
+                ),
+            )
+            connection.commit()
+            return int(cursor.lastrowid)
+    except (FileNotFoundError, KeyError, ValueError, sqlite3.Error):
+        return None
+
+
+def _finish_mr_batch_run(
+    project_root: Path,
+    batch_run_id: int | None,
+    result: dict[str, Any],
+) -> None:
+    if batch_run_id is None:
+        return
+    summary = {key: value for key, value in result.items() if key != "items"}
+    try:
+        with _write_connection(project_root) as connection:
+            initialize_extraction_schema(connection)
+            initialize_mr_schema(connection)
+            _initialize_mr_batch_schema(connection)
+            connection.execute(
+                """
+                UPDATE mr_batch_runs
+                SET status = 'completed',
+                    summary_json = ?,
+                    finished_at = ?
+                WHERE id = ?
+                """,
+                (json.dumps(summary, sort_keys=True), _utc_now_iso(), batch_run_id),
+            )
+            for index, item in enumerate(result.get("items", []), start=1):
+                connection.execute(
+                    """
+                    INSERT INTO mr_batch_run_items (
+                        mr_batch_run_id, item_order, relation_id, mr_run_id,
+                        status, workflow_status, failure_reason,
+                        failure_message, created_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        batch_run_id,
+                        index,
+                        int(item["relation_id"]),
+                        (
+                            int(item["mr_run_id"])
+                            if item.get("mr_run_id") is not None
+                            else None
+                        ),
+                        str(item.get("status") or ""),
+                        item.get("workflow_status"),
+                        item.get("failure_reason"),
+                        item.get("failure_message"),
+                        _utc_now_iso(),
+                    ),
+                )
+            connection.commit()
+    except (FileNotFoundError, KeyError, ValueError, sqlite3.Error):
+        return
 
 
 def mr_analysis_page_data(
@@ -1368,6 +1625,7 @@ def evidence_context_batch_page_data(
     *,
     limit: int = 50,
     max_workers: int = DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS,
+    mr_batch_run_id: int | None = None,
 ) -> dict[str, Any]:
     """Return recent evidence-context checks and eligible MR runs."""
     cleanup_stale_running_records(project_root)
@@ -1376,6 +1634,8 @@ def evidence_context_batch_page_data(
         return {
             "limit": limit,
             "max_workers": _bounded_evidence_context_worker_count(max_workers),
+            "mr_batch_run_id": mr_batch_run_id,
+            "mr_batch_runs": [],
             "eligible_runs": [],
             "recent_checks": [],
         }
@@ -1384,15 +1644,33 @@ def evidence_context_batch_page_data(
             return {
                 "limit": limit,
                 "max_workers": _bounded_evidence_context_worker_count(max_workers),
+                "mr_batch_run_id": mr_batch_run_id,
+                "mr_batch_runs": [],
                 "eligible_runs": [],
                 "recent_checks": [],
             }
+        _initialize_mr_batch_schema(connection)
         initialize_evidence_context_schema(connection)
-        eligible_runs = _eligible_evidence_context_runs(connection, limit)
-        recent_checks = _recent_evidence_context_checks(connection, limit)
+        mr_batch_runs = _list_mr_batch_runs(connection, limit=50)
+        selected_mr_batch_run_id = _existing_mr_batch_run_id(
+            connection,
+            mr_batch_run_id,
+        )
+        eligible_runs = _eligible_evidence_context_runs(
+            connection,
+            limit,
+            mr_batch_run_id=selected_mr_batch_run_id,
+        )
+        recent_checks = _recent_evidence_context_checks(
+            connection,
+            limit,
+            mr_batch_run_id=selected_mr_batch_run_id,
+        )
         return {
             "limit": limit,
             "max_workers": _bounded_evidence_context_worker_count(max_workers),
+            "mr_batch_run_id": selected_mr_batch_run_id,
+            "mr_batch_runs": mr_batch_runs,
             "eligible_runs": eligible_runs,
             "recent_checks": recent_checks,
         }
@@ -1405,6 +1683,7 @@ def start_mr_evidence_context_batch(
     *,
     limit: int = 50,
     max_workers: int = DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS,
+    mr_batch_run_id: int | None = None,
 ) -> dict[str, Any]:
     """Create evidence-context checks for eligible completed MR runs."""
     config = load_runtime_config(project_root)
@@ -1415,7 +1694,18 @@ def start_mr_evidence_context_batch(
         initialize_extraction_schema(connection)
         initialize_mr_schema(connection)
         initialize_evidence_context_schema(connection)
-        eligible_runs = _eligible_evidence_context_runs(connection, limit)
+        _initialize_mr_batch_schema(connection)
+        selected_mr_batch_run_id = _existing_mr_batch_run_id(
+            connection,
+            mr_batch_run_id,
+        )
+        if mr_batch_run_id is not None and selected_mr_batch_run_id is None:
+            raise ValueError(f"MR Batch #{mr_batch_run_id} does not exist.")
+        eligible_runs = _eligible_evidence_context_runs(
+            connection,
+            limit,
+            mr_batch_run_id=selected_mr_batch_run_id,
+        )
         check_ids: list[int] = []
         for run in eligible_runs:
             check = MREvidenceContextCheck(
@@ -1430,6 +1720,7 @@ def start_mr_evidence_context_batch(
         "queued_count": len(check_ids),
         "check_ids": check_ids,
         "max_workers": worker_count,
+        "mr_batch_run_id": selected_mr_batch_run_id,
         "cleanup": cleanup,
     }
 
@@ -1704,10 +1995,25 @@ def _mark_evidence_context_check_failed(
 def _eligible_evidence_context_runs(
     connection: sqlite3.Connection,
     limit: int,
+    *,
+    mr_batch_run_id: int | None = None,
 ) -> list[dict[str, Any]]:
+    batch_join = ""
+    batch_where = ""
+    params: list[Any] = []
+    order_by = "mr_runs.id DESC"
+    if mr_batch_run_id is not None:
+        batch_join = """
+        JOIN mr_batch_run_items AS batch_item
+            ON batch_item.mr_run_id = mr_runs.id
+           AND batch_item.mr_batch_run_id = ?
+        """
+        batch_where = "AND batch_item.mr_run_id IS NOT NULL"
+        params.append(mr_batch_run_id)
+        order_by = "batch_item.item_order"
     rows = _safe_fetchall(
         connection,
-        """
+        f"""
         SELECT
             mr_runs.id,
             mr_runs.relation_id,
@@ -1722,6 +2028,7 @@ def _eligible_evidence_context_runs(
                 LIMIT 1
             ) AS p_value
         FROM mr_runs
+        {batch_join}
         LEFT JOIN exposure_outcome_relations AS relation
             ON relation.id = mr_runs.relation_id
         LEFT JOIN extracted_entities AS exposure
@@ -1729,16 +2036,17 @@ def _eligible_evidence_context_runs(
         LEFT JOIN extracted_entities AS outcome
             ON outcome.id = relation.outcome_entity_id
         WHERE mr_runs.status = 'completed'
+          {batch_where}
           AND NOT EXISTS (
               SELECT 1
               FROM mr_evidence_context_checks AS check_row
               WHERE check_row.mr_run_id = mr_runs.id
                 AND check_row.status IN ('created', 'running', 'completed')
           )
-        ORDER BY mr_runs.id DESC
+        ORDER BY {order_by}
         LIMIT ?
         """,
-        (max(1, int(limit)),),
+        (*params, max(1, int(limit))),
     )
     return [_row_dict(row) for row in rows]
 
@@ -1746,10 +2054,23 @@ def _eligible_evidence_context_runs(
 def _recent_evidence_context_checks(
     connection: sqlite3.Connection,
     limit: int,
+    *,
+    mr_batch_run_id: int | None = None,
 ) -> list[dict[str, Any]]:
+    batch_join = ""
+    params: list[Any] = []
+    order_by = "check_row.id DESC"
+    if mr_batch_run_id is not None:
+        batch_join = """
+        JOIN mr_batch_run_items AS batch_item
+            ON batch_item.mr_run_id = mr_runs.id
+           AND batch_item.mr_batch_run_id = ?
+        """
+        params.append(mr_batch_run_id)
+        order_by = "batch_item.item_order, check_row.id DESC"
     rows = _safe_fetchall(
         connection,
-        """
+        f"""
         SELECT
             check_row.id,
             check_row.mr_run_id,
@@ -1766,18 +2087,74 @@ def _recent_evidence_context_checks(
             outcome.entity_text AS outcome_text
         FROM mr_evidence_context_checks AS check_row
         JOIN mr_runs ON mr_runs.id = check_row.mr_run_id
+        {batch_join}
         LEFT JOIN exposure_outcome_relations AS relation
             ON relation.id = mr_runs.relation_id
         LEFT JOIN extracted_entities AS exposure
             ON exposure.id = relation.exposure_entity_id
         LEFT JOIN extracted_entities AS outcome
             ON outcome.id = relation.outcome_entity_id
-        ORDER BY check_row.id DESC
+        ORDER BY {order_by}
+        LIMIT ?
+        """,
+        (*params, max(1, int(limit))),
+    )
+    return [_row_dict(row) for row in rows]
+
+
+def _list_mr_batch_runs(
+    connection: sqlite3.Connection,
+    *,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    if not _table_exists(connection, "mr_batch_runs"):
+        return []
+    rows = _safe_fetchall(
+        connection,
+        """
+        SELECT
+            mr_batch_runs.id,
+            mr_batch_runs.extraction_run_id,
+            mr_batch_runs.status,
+            mr_batch_runs.started_at,
+            mr_batch_runs.finished_at,
+            COUNT(mr_batch_run_items.id) AS item_count,
+            SUM(CASE WHEN mr_batch_run_items.status = 'success' THEN 1 ELSE 0 END)
+                AS success_count,
+            SUM(CASE WHEN mr_batch_run_items.status = 'failed' THEN 1 ELSE 0 END)
+                AS failed_count,
+            SUM(CASE WHEN mr_batch_run_items.status = 'skipped' THEN 1 ELSE 0 END)
+                AS skipped_count,
+            SUM(CASE WHEN mr_runs.status = 'completed' THEN 1 ELSE 0 END)
+                AS completed_mr_count
+        FROM mr_batch_runs
+        LEFT JOIN mr_batch_run_items
+            ON mr_batch_run_items.mr_batch_run_id = mr_batch_runs.id
+        LEFT JOIN mr_runs
+            ON mr_runs.id = mr_batch_run_items.mr_run_id
+        GROUP BY mr_batch_runs.id
+        ORDER BY mr_batch_runs.id DESC
         LIMIT ?
         """,
         (max(1, int(limit)),),
     )
     return [_row_dict(row) for row in rows]
+
+
+def _existing_mr_batch_run_id(
+    connection: sqlite3.Connection,
+    mr_batch_run_id: int | None,
+) -> int | None:
+    if mr_batch_run_id is None:
+        return None
+    if not _table_exists(connection, "mr_batch_runs"):
+        return None
+    row = _safe_fetchone(
+        connection,
+        "SELECT id FROM mr_batch_runs WHERE id = ?",
+        (mr_batch_run_id,),
+    )
+    return int(row["id"]) if row is not None else None
 
 
 def _full_pipeline_stages(
@@ -2633,6 +3010,10 @@ def _json_loads_value(value: str | None, default: Any) -> Any:
         return json.loads(value)
     except json.JSONDecodeError:
         return default
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def _removed_reason_counts_from_rows(removed_snps: list[dict[str, Any]]) -> dict[str, int]:

@@ -240,6 +240,14 @@ def test_evidence_context_batch_page_and_submit_queue_background_work(
         lambda project_root, **kwargs: {
             "limit": kwargs["limit"],
             "max_workers": kwargs["max_workers"],
+            "mr_batch_run_id": kwargs["mr_batch_run_id"],
+            "mr_batch_runs": [
+                {
+                    "id": 3,
+                    "completed_mr_count": 2,
+                    "item_count": 4,
+                }
+            ],
             "eligible_runs": [
                 {
                     "id": 57,
@@ -259,6 +267,7 @@ def test_evidence_context_batch_page_and_submit_queue_background_work(
             "queued_count": 2,
             "check_ids": [21, 22],
             "max_workers": kwargs["max_workers"],
+            "mr_batch_run_id": kwargs["mr_batch_run_id"],
             "cleanup": {"mr_runs": 0, "evidence_context_checks": 0},
         },
     )
@@ -280,15 +289,17 @@ def test_evidence_context_batch_page_and_submit_queue_background_work(
             assert page.status_code == 200
             assert "Evidence Context Batch" in page.text
             assert 'action="/evidence-context-batch/run"' in page.text
+            assert "MR Batch #3" in page.text
             assert "phosphorus" in page.text
 
             response = await client.post(
                 "/evidence-context-batch/run",
-                data={"limit": "25", "max_workers": "2"},
+                data={"mr_batch_run_id": "3", "limit": "25", "max_workers": "2"},
                 follow_redirects=False,
             )
             assert response.status_code == 303
             assert "Queued+2+evidence-context+checks" in response.headers["location"]
+            assert "mr_batch_run_id=3" in response.headers["location"]
             assert queued_tasks == [
                 (
                     webui_services.run_mr_evidence_context_batch_checks,
@@ -298,6 +309,72 @@ def test_evidence_context_batch_page_and_submit_queue_background_work(
             ]
 
     asyncio.run(request_pages())
+
+
+def test_evidence_context_batch_can_scope_to_mr_batch_run(tmp_path, monkeypatch):
+    relation_id = _write_relation_database(tmp_path)
+    database_path = tmp_path / "data/pipeline.db"
+    connection = sqlite3.connect(database_path)
+    initialize_mr_schema(connection)
+    batched_mr_run_id = create_mr_run(
+        connection,
+        relation_id=relation_id,
+        config={"input": {"source_type": "relation"}},
+    )
+    finish_mr_run(connection, batched_mr_run_id, status="completed")
+    outside_mr_run_id = create_mr_run(
+        connection,
+        relation_id=relation_id,
+        config={"input": {"source_type": "relation"}},
+    )
+    finish_mr_run(connection, outside_mr_run_id, status="completed")
+    connection.close()
+
+    monkeypatch.setattr(
+        webui_services,
+        "list_relations",
+        lambda project_root, **kwargs: [
+            {
+                "id": relation_id,
+                "exposure_text": "Gut microbiota",
+                "outcome_text": "serum urate",
+                "mr_readiness": "ready",
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        webui_services,
+        "run_mr_analysis_from_form",
+        lambda project_root, **kwargs: {
+            "status": "completed",
+            "mr_run_id": batched_mr_run_id,
+            "failure_reason": None,
+            "failure_message": None,
+        },
+    )
+
+    batch_result = webui_services.run_mr_batch_from_relations(
+        tmp_path,
+        max_workers=1,
+        skip_existing_mr_runs=False,
+    )
+
+    all_scope = webui_services.evidence_context_batch_page_data(tmp_path, limit=10)
+    selected_scope = webui_services.evidence_context_batch_page_data(
+        tmp_path,
+        limit=10,
+        mr_batch_run_id=batch_result["batch_run_id"],
+    )
+
+    assert {run["id"] for run in all_scope["eligible_runs"]} == {
+        batched_mr_run_id,
+        outside_mr_run_id,
+    }
+    assert [run["id"] for run in selected_scope["eligible_runs"]] == [
+        batched_mr_run_id
+    ]
+    assert selected_scope["mr_batch_run_id"] == batch_result["batch_run_id"]
+    assert selected_scope["mr_batch_runs"][0]["id"] == batch_result["batch_run_id"]
 
 
 def test_full_pipeline_page_and_submit_queue_background_work(tmp_path, monkeypatch):
@@ -1427,6 +1504,71 @@ def test_webui_mr_batch_filters_ready_relations_and_records_failures(
     assert result["max_workers"] == 2
 
 
+def test_webui_mr_batch_skips_existing_mr_runs_by_default(tmp_path, monkeypatch):
+    database_path = _write_config(tmp_path)
+    database_path.parent.mkdir(parents=True)
+    connection = sqlite3.connect(database_path)
+    initialize_mr_schema(connection)
+    create_mr_run(connection, relation_id=1, config={"test": "existing"})
+    connection.close()
+
+    monkeypatch.setattr(
+        webui_services,
+        "list_relations",
+        lambda project_root, **kwargs: [
+            {
+                "id": 1,
+                "exposure_text": "BMI",
+                "outcome_text": "Urate",
+                "mr_readiness": "ready",
+            },
+            {
+                "id": 2,
+                "exposure_text": "LDL",
+                "outcome_text": "CAD",
+                "mr_readiness": "ready",
+            },
+        ],
+    )
+    calls = []
+
+    def fake_run_mr_analysis_from_form(project_root: Path, **kwargs):
+        calls.append(kwargs["relation_id"])
+        return {
+            "status": "trait_datasets_selected",
+            "mr_run_id": 99,
+            "failure_reason": None,
+            "failure_message": None,
+        }
+
+    monkeypatch.setattr(
+        webui_services,
+        "run_mr_analysis_from_form",
+        fake_run_mr_analysis_from_form,
+    )
+
+    result = webui_services.run_mr_batch_from_relations(tmp_path, max_workers=1)
+
+    assert calls == [2]
+    assert result["ready_count"] == 2
+    assert result["attempted_count"] == 1
+    assert result["existing_mr_run_skipped_count"] == 1
+    assert result["skipped_count"] == 1
+    assert result["skip_existing_mr_runs"] is True
+
+    calls.clear()
+    rerun_result = webui_services.run_mr_batch_from_relations(
+        tmp_path,
+        max_workers=1,
+        skip_existing_mr_runs=False,
+    )
+
+    assert calls == [1, 2]
+    assert rerun_result["attempted_count"] == 2
+    assert rerun_result["existing_mr_run_skipped_count"] == 0
+    assert rerun_result["skip_existing_mr_runs"] is False
+
+
 def test_webui_mr_batch_counts_failed_workflow_as_failed(tmp_path, monkeypatch):
     monkeypatch.setattr(
         webui_services,
@@ -1485,13 +1627,17 @@ def test_webui_mr_batch_submit_renders_summary(tmp_path, monkeypatch):
         assert kwargs["max_refinement_rounds"] == 3
         assert kwargs["max_candidates"] == 20
         assert kwargs["max_results_per_query"] == 20
+        assert kwargs["skip_existing_mr_runs"] is True
         return {
             "scope_relation_count": 2,
             "ready_count": 2,
+            "attempted_count": 2,
             "skipped_count": 0,
+            "existing_mr_run_skipped_count": 0,
             "success_count": 1,
             "failed_count": 1,
             "allow_unnormalized_relations": True,
+            "skip_existing_mr_runs": True,
             "max_workers": 3,
             "items": [
                 {
@@ -1550,10 +1696,54 @@ def test_webui_mr_batch_submit_renders_summary(tmp_path, monkeypatch):
             )
             assert "Batch Result" in response.text
             assert "unnormalized allowed" in response.text
+            assert "rerun existing off" in response.text
             assert "/mr-runs/99" in response.text
             assert "network unavailable" in response.text
 
     asyncio.run(submit_form())
+
+
+def test_webui_mr_batch_submit_can_rerun_existing_mr_runs(tmp_path, monkeypatch):
+    _write_config(tmp_path)
+    app = create_app(project_root=tmp_path, start_datasette=False)
+    calls = []
+
+    def fake_run_mr_batch_from_relations(project_root: Path, **kwargs):
+        calls.append(kwargs)
+        return {
+            "scope_relation_count": 0,
+            "ready_count": 0,
+            "attempted_count": 0,
+            "skipped_count": 0,
+            "existing_mr_run_skipped_count": 0,
+            "success_count": 0,
+            "failed_count": 0,
+            "allow_unnormalized_relations": False,
+            "skip_existing_mr_runs": kwargs["skip_existing_mr_runs"],
+            "max_workers": 4,
+            "items": [],
+        }
+
+    monkeypatch.setattr(
+        webui_services,
+        "run_mr_batch_from_relations",
+        fake_run_mr_batch_from_relations,
+    )
+
+    async def submit_form():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.post(
+                "/mr-batch/run",
+                data={"rerun_existing_mr_runs": "on"},
+            )
+            assert response.status_code == 200
+
+    asyncio.run(submit_form())
+
+    assert calls[0]["skip_existing_mr_runs"] is False
 
 
 def test_webui_mr_batch_page_renders_scope_and_controls(tmp_path):
@@ -1590,6 +1780,9 @@ def test_webui_mr_batch_page_renders_scope_and_controls(tmp_path):
             assert 'name="max_refinement_rounds" min="0" max="10" value="3"' in (
                 response.text
             )
+            rerun_input = _html_input(response.text, 'name="rerun_existing_mr_runs"')
+            assert "checked" not in rerun_input
+            assert "Re-run relations that already have MR runs" in response.text
             assert "Gut microbiota" in response.text
             assert "serum urate" in response.text
             assert "ready" in response.text

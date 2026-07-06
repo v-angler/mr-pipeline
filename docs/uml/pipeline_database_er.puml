@@ -200,6 +200,33 @@ entity "mr_runs" as mr_runs {
   harmonized_snp_count : INTEGER
 }
 
+entity "mr_batch_runs" as mr_batch_runs {
+  * id : INTEGER <<PK>>
+  --
+  extraction_run_id : INTEGER <<FK, INDEX, NULLABLE>>
+  status : TEXT <<INDEX>>
+  config_json : TEXT
+  summary_json : TEXT
+  started_at : TEXT <<INDEX>>
+  finished_at : TEXT
+}
+
+entity "mr_batch_run_items" as mr_batch_run_items {
+  * id : INTEGER <<PK>>
+  --
+  mr_batch_run_id : INTEGER <<FK, INDEX>>
+  item_order : INTEGER
+  relation_id : INTEGER <<FK, INDEX>>
+  mr_run_id : INTEGER <<FK, INDEX, NULLABLE>>
+  status : TEXT <<INDEX>>
+  workflow_status : TEXT
+  failure_reason : TEXT
+  failure_message : TEXT
+  created_at : TEXT
+  --
+  UNIQUE(mr_batch_run_id, item_order)
+}
+
 entity "mr_gwas_dataset_selections" as mr_gwas_dataset_selections {
   * id : INTEGER <<PK>>
   --
@@ -351,6 +378,10 @@ extracted_entities ||--o{ exposure_outcome_relations : outcome
 exposure_outcome_relations ||--o{ relation_evidence : supported_by
 literature_sections ||--o{ relation_evidence : source
 exposure_outcome_relations |o--o{ mr_runs : optional_source_for
+extraction_runs |o--o{ mr_batch_runs : scoped_by
+mr_batch_runs ||--o{ mr_batch_run_items : records
+exposure_outcome_relations ||--o{ mr_batch_run_items : attempted_relation
+mr_runs |o--o{ mr_batch_run_items : batch_result
 mr_runs ||--o{ mr_gwas_dataset_selections : uses_pair_member
 gwas_datasets ||--o{ mr_gwas_dataset_selections : used_in_pair
 entity_normalizations |o--o{ mr_gwas_dataset_selections : matched_from

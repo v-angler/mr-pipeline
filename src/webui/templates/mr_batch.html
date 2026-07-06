@@ -102,6 +102,10 @@
           <input type="checkbox" name="allow_unnormalized_relations" {% if allow_unnormalized_relations %}checked{% endif %}>
           Allow unnormalized relations into MR dataset selection
         </label>
+        <label class="check-row">
+          <input type="checkbox" name="rerun_existing_mr_runs" {% if not skip_existing_mr_runs %}checked{% endif %}>
+          Re-run relations that already have MR runs
+        </label>
       </div>
     </details>
     <div id="mr-batch-running" class="notice running" role="status" aria-live="polite" hidden>
@@ -118,11 +122,15 @@
       <span class="status-pill compact">{{ batch_result.success_count }} ok · {{ batch_result.failed_count }} failed</span>
     </div>
     <p class="meta">
+      {% if batch_result.batch_run_id %}MR Batch #{{ batch_result.batch_run_id }} · {% endif %}
       Scope: {{ batch_result.scope_relation_count }} relations ·
       ready {{ batch_result.ready_count }} ·
+      attempted {{ batch_result.attempted_count if batch_result.attempted_count is not none else batch_result["items"]|length }} ·
       skipped {{ batch_result.skipped_count }} ·
+      existing MR skipped {{ batch_result.existing_mr_run_skipped_count or 0 }} ·
       workers {{ batch_result.max_workers }} ·
-      unnormalized {{ "allowed" if batch_result.allow_unnormalized_relations else "blocked" }}
+      unnormalized {{ "allowed" if batch_result.allow_unnormalized_relations else "blocked" }} ·
+      rerun existing {{ "off" if batch_result.skip_existing_mr_runs else "on" }}
     </p>
     {% if batch_result["items"] %}
       <table class="compact-table">
@@ -146,6 +154,8 @@
               <td>
                 {% if item.status == "success" %}
                   <span class="status-pill ok compact">success</span>
+                {% elif item.status == "skipped" %}
+                  <span class="status-pill muted compact">skipped</span>
                 {% else %}
                   <span class="status-pill compact">failed</span>
                 {% endif %}

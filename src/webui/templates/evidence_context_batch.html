@@ -20,6 +20,17 @@
     </div>
     <div class="form-row">
       <label>
+        MR Batch scope
+        <select name="mr_batch_run_id">
+          <option value="">All completed MR runs</option>
+          {% for batch in mr_batch_runs %}
+            <option value="{{ batch.id }}" {% if mr_batch_run_id == batch.id %}selected{% endif %}>
+              MR Batch #{{ batch.id }} · {{ batch.completed_mr_count or 0 }} completed MR · {{ batch.item_count or 0 }} items
+            </option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>
         Completed run limit
         <input type="number" name="limit" value="{{ limit }}" min="1" max="500">
       </label>
@@ -37,6 +48,11 @@
 
 <section>
   <div class="section-title"><h2>Eligible MR Runs</h2></div>
+  {% if mr_batch_run_id %}
+    <p class="meta">Scope: MR Batch #{{ mr_batch_run_id }}</p>
+  {% else %}
+    <p class="meta">Scope: all completed MR runs</p>
+  {% endif %}
   {% if eligible_runs %}
     <table class="compact-table">
       <thead>
