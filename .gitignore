@@ -159,6 +159,7 @@ data/
 logs/
 results/
 reports/
+out/
 .cache/
 *.sqlite
 *.sqlite3
