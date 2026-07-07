@@ -138,18 +138,6 @@ The project is expected to produce:
 
 4. **Open-Source Release**: Complete software released on GitHub as an open-source codebase
 
-## Advantages Over Existing Solutions
-
-### vs. MR-EvE
-- More computationally efficient
-- Fully automated without manual curation requirements
-- Improved scalability
-
-### vs. MRAgent
-- Enhanced interpretability and transparency
-- Reproducible results with clear methodology
-- More efficient computational approach
-
 ## Ethical Considerations
 
 - Only publicly available, summary-level data are used, minimizing privacy risks
