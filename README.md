@@ -18,7 +18,8 @@ This project aims to overcome the limitations of existing MR pipelines by develo
 - **Automated MR Analysis**: Retrieves OpenGWAS summary statistics and applies IVW, MR-Egger, and weighted-median estimation
 - **MR Evidence Context Classification**: Classifies completed MR results against prior MR studies, RCT evidence, reviews, and source observational claims
 - **Reproducible Reporting**: Generates content-addressed HTML/CSV/plot bundles with a hashed manifest
-- **Reliable Local Jobs**: Persists long-running evidence and full-pipeline work so interrupted jobs can be retried
+- **Reliable Local Jobs**: Persists MR batches, evidence checks, and full-pipeline
+  work with observable progress, cooperative cancellation, and restart recovery
 - **Interpretable Results**: Provides transparent and reproducible analyses, addressing limitations of opaque LLM-based approaches
 
 ## Objectives

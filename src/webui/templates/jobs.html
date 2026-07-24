@@ -8,12 +8,21 @@
 <section class="panel">
 {% if jobs %}
   <div class="table-wrap"><table>
-    <thead><tr><th>ID</th><th>Type</th><th>Status</th><th>Attempts</th><th>Created</th><th>Error</th><th>Action</th></tr></thead>
+    <thead><tr><th>ID</th><th>Type</th><th>Status</th><th>Progress</th><th>Attempts</th><th>Created</th><th>Error</th><th>Action</th></tr></thead>
     <tbody>
     {% for job in jobs %}
       <tr>
         <td>{{ job.id }}</td><td>{{ job.job_type }}</td>
         <td><span class="status-pill compact">{{ job.status }}</span></td>
+        <td>
+          {{ job.progress.stage or "waiting" }}
+          {% if job.progress.total is defined %}
+            · {{ job.progress.completed or 0 }}/{{ job.progress.total }}
+          {% endif %}
+          {% if job.progress.stage_index is defined %}
+            · stage {{ job.progress.stage_index }}/{{ job.progress.stage_count }}
+          {% endif %}
+        </td>
         <td>{{ job.attempts }}/{{ job.max_attempts }}</td>
         <td>{{ job.created_at }}</td><td>{{ job.failure_message or "" }}</td>
         <td>

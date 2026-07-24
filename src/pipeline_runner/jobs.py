@@ -6,11 +6,36 @@ import json
 import sqlite3
 import threading
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
 
 ConnectionFactory = Callable[[], AbstractContextManager[sqlite3.Connection]]
-JobHandler = Callable[[dict[str, Any]], Any]
+JobHandler = Callable[[dict[str, Any], "JobContext"], Any]
+
+
+class JobCancelled(RuntimeError):
+    """Raised at a cooperative checkpoint after cancellation was requested."""
+
+
+@dataclass(frozen=True)
+class JobContext:
+    """Progress and cancellation controls exposed to one running handler."""
+
+    job_id: int
+    connection_factory: ConnectionFactory
+
+    def update_progress(self, **progress: Any) -> None:
+        with self.connection_factory() as connection:
+            update_job_progress(connection, self.job_id, progress)
+
+    def is_cancelled(self) -> bool:
+        with self.connection_factory() as connection:
+            return job_cancellation_requested(connection, self.job_id)
+
+    def checkpoint(self) -> None:
+        if self.is_cancelled():
+            raise JobCancelled(f"Job {self.job_id} was cancelled.")
 
 
 def initialize_job_schema(connection: sqlite3.Connection) -> None:
@@ -119,6 +144,26 @@ def finish_job(
             _now(),
             job_id,
         ),
+    )
+    connection.commit()
+
+
+def update_job_progress(
+    connection: sqlite3.Connection,
+    job_id: int,
+    progress: dict[str, Any],
+) -> None:
+    """Merge observable progress fields for one running job."""
+    initialize_job_schema(connection)
+    row = connection.execute(
+        "SELECT progress_json FROM workflow_jobs WHERE id = ?",
+        (job_id,),
+    ).fetchone()
+    current = json.loads(row[0]) if row and row[0] else {}
+    current.update(progress)
+    connection.execute(
+        "UPDATE workflow_jobs SET progress_json = ? WHERE id = ?",
+        (json.dumps(current, sort_keys=True, default=str), job_id),
     )
     connection.commit()
 
@@ -257,8 +302,20 @@ class LocalJobCoordinator:
                     failure_message=f"Unknown job type: {job['job_type']}",
                 )
                 continue
+            context = JobContext(
+                job_id=job["id"],
+                connection_factory=self._connection_factory,
+            )
             try:
-                result = handler(job["payload"])
+                context.checkpoint()
+                context.update_progress(stage="running")
+                result = handler(job["payload"], context)
+            except JobCancelled as error:
+                self._finish(
+                    job["id"],
+                    status="cancelled",
+                    failure_message=str(error),
+                )
             except Exception as error:
                 if job["attempts"] < job["max_attempts"]:
                     self._finish(
@@ -273,8 +330,10 @@ class LocalJobCoordinator:
                         failure_message=str(error),
                     )
             else:
-                with self._connection_factory() as connection:
-                    cancelled = job_cancellation_requested(connection, job["id"])
+                cancelled = context.is_cancelled()
+                context.update_progress(
+                    stage="cancelled" if cancelled else "completed"
+                )
                 self._finish(
                     job["id"],
                     status="cancelled" if cancelled else "completed",

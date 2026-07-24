@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -41,6 +42,7 @@ from mr_evidence_context import (
     update_evidence_context_check,
 )
 from pipeline_runner import (
+    JobContext,
     LocalJobCoordinator,
     PipelineRun,
     PipelineStage,
@@ -116,20 +118,47 @@ def enqueue_workflow_job(
 def create_job_coordinator(project_root: Path) -> LocalJobCoordinator:
     """Create the single-workstation persisted job coordinator."""
     config = load_runtime_config(project_root)
-    handlers = {
-        "evidence_context_single": lambda payload: complete_mr_evidence_context_check(
+
+    def evidence_single(payload: dict[str, Any], context: JobContext):
+        context.update_progress(stage="evidence_context", completed=0, total=1)
+        result = complete_mr_evidence_context_check(
             project_root,
             int(payload["check_id"]),
-        ),
-        "evidence_context_batch": lambda payload: run_mr_evidence_context_batch_checks(
+        )
+        context.checkpoint()
+        context.update_progress(completed=1)
+        return result
+
+    def evidence_batch(payload: dict[str, Any], context: JobContext):
+        return run_mr_evidence_context_batch_checks(
             project_root,
             [int(value) for value in payload["check_ids"]],
             max_workers=int(payload["max_workers"]),
-        ),
-        "full_pipeline": lambda payload: complete_full_pipeline_run(
+            progress_callback=context.update_progress,
+            is_cancelled=context.is_cancelled,
+        )
+
+    def mr_batch(payload: dict[str, Any], context: JobContext):
+        return run_mr_batch_from_relations(
+            project_root,
+            **payload,
+            progress_callback=context.update_progress,
+            is_cancelled=context.is_cancelled,
+        )
+
+    def full_pipeline(payload: dict[str, Any], context: JobContext):
+        return complete_full_pipeline_run(
             project_root,
             int(payload["pipeline_run_id"]),
-        ),
+            progress_callback=context.update_progress,
+            is_cancelled=context.is_cancelled,
+        )
+
+    handlers = {
+        "evidence_context_single": evidence_single,
+        "evidence_context_batch": evidence_batch,
+        "mr_batch": mr_batch,
+        "full_pipeline": full_pipeline,
     }
     return LocalJobCoordinator(
         connection_factory=lambda: _write_connection(project_root),
@@ -912,6 +941,8 @@ def run_mr_batch_from_relations(
     run_methods: bool = False,
     max_workers: int = DEFAULT_MR_BATCH_WORKERS,
     skip_existing_mr_runs: bool = DEFAULT_SKIP_EXISTING_MR_RUNS,
+    progress_callback: Callable[..., None] | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Run persisted MR analysis for MR-ready relations."""
     relations = list_relations(
@@ -957,6 +988,13 @@ def run_mr_batch_from_relations(
         extraction_run_id=extraction_run_id,
         config=batch_config,
     )
+    if progress_callback is not None:
+        progress_callback(
+            stage="mr_batch",
+            completed=0,
+            total=len(runnable_relations),
+            batch_run_id=batch_run_id,
+        )
 
     def run_one(relation: dict[str, Any]) -> dict[str, Any]:
         relation_id = int(relation["id"])
@@ -1007,14 +1045,27 @@ def run_mr_batch_from_relations(
         return item
 
     runnable_items: list[dict[str, Any] | None] = [None] * len(runnable_relations)
+    completed_count = 0
+    cancelled = False
     if runnable_relations:
         with ThreadPoolExecutor(max_workers=worker_count) as executor:
-            future_to_index = {
-                executor.submit(run_one, relation): index
-                for index, relation in enumerate(runnable_relations)
-            }
-            for future in as_completed(future_to_index):
-                runnable_items[future_to_index[future]] = future.result()
+            for start in range(0, len(runnable_relations), worker_count):
+                if is_cancelled is not None and is_cancelled():
+                    cancelled = True
+                    break
+                chunk = runnable_relations[start : start + worker_count]
+                future_to_index = {
+                    executor.submit(run_one, relation): start + offset
+                    for offset, relation in enumerate(chunk)
+                }
+                for future in as_completed(future_to_index):
+                    runnable_items[future_to_index[future]] = future.result()
+                    completed_count += 1
+                    if progress_callback is not None:
+                        progress_callback(
+                            completed=completed_count,
+                            total=len(runnable_relations),
+                        )
 
     runnable_items_by_relation = {
         int(item["relation_id"]): item for item in runnable_items if item is not None
@@ -1038,6 +1089,19 @@ def run_mr_batch_from_relations(
             )
         elif relation_id in runnable_items_by_relation:
             completed_items.append(runnable_items_by_relation[relation_id])
+        else:
+            completed_items.append(
+                {
+                    "relation_id": relation_id,
+                    "exposure_text": relation.get("exposure_text", ""),
+                    "outcome_text": relation.get("outcome_text", ""),
+                    "status": "cancelled",
+                    "workflow_status": "cancelled",
+                    "mr_run_id": None,
+                    "failure_reason": "job_cancelled",
+                    "failure_message": "MR batch was cancelled before this item.",
+                }
+            )
 
     success_count = sum(1 for item in completed_items if item["status"] == "success")
     failed_count = sum(1 for item in completed_items if item["status"] == "failed")
@@ -1054,10 +1118,14 @@ def run_mr_batch_from_relations(
     existing_mr_run_skipped_count = len(existing_mr_run_ids_by_relation)
 
     result = {
+        "status": "cancelled" if cancelled else "completed",
         "batch_run_id": batch_run_id,
         "scope_relation_count": len(relations),
         "ready_count": len(ready_relations),
-        "attempted_count": len(runnable_relations),
+        "attempted_count": completed_count,
+        "cancelled_count": sum(
+            1 for item in completed_items if item["status"] == "cancelled"
+        ),
         "not_ready_skipped_count": not_ready_skipped_count,
         "existing_mr_run_skipped_count": existing_mr_run_skipped_count,
         "skipped_count": not_ready_skipped_count + existing_mr_run_skipped_count,
@@ -1231,12 +1299,17 @@ def _finish_mr_batch_run(
             connection.execute(
                 """
                 UPDATE mr_batch_runs
-                SET status = 'completed',
+                SET status = ?,
                     summary_json = ?,
                     finished_at = ?
                 WHERE id = ?
                 """,
-                (json.dumps(summary, sort_keys=True), _utc_now_iso(), batch_run_id),
+                (
+                    str(result.get("status") or "completed"),
+                    json.dumps(summary, sort_keys=True),
+                    _utc_now_iso(),
+                    batch_run_id,
+                ),
             )
             for index, item in enumerate(result.get("items", []), start=1):
                 connection.execute(
@@ -1860,6 +1933,8 @@ def run_mr_evidence_context_batch_checks(
     check_ids: list[int],
     *,
     max_workers: int = DEFAULT_EVIDENCE_CONTEXT_BATCH_WORKERS,
+    progress_callback: Callable[..., None] | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Complete queued evidence-context checks in parallel."""
     worker_count = _bounded_evidence_context_worker_count(max_workers)
@@ -1875,17 +1950,44 @@ def run_mr_evidence_context_batch_checks(
             }
 
     items: list[dict[str, Any] | None] = [None] * len(check_ids)
+    completed_count = 0
+    cancelled = False
+    if progress_callback is not None:
+        progress_callback(
+            stage="evidence_context_batch",
+            completed=0,
+            total=len(check_ids),
+        )
     if check_ids:
         with ThreadPoolExecutor(max_workers=worker_count) as executor:
-            future_to_index = {
-                executor.submit(run_one, check_id): index
-                for index, check_id in enumerate(check_ids)
-            }
-            for future in as_completed(future_to_index):
-                items[future_to_index[future]] = future.result()
+            for start in range(0, len(check_ids), worker_count):
+                if is_cancelled is not None and is_cancelled():
+                    cancelled = True
+                    break
+                chunk = check_ids[start : start + worker_count]
+                future_to_index = {
+                    executor.submit(run_one, check_id): start + offset
+                    for offset, check_id in enumerate(chunk)
+                }
+                for future in as_completed(future_to_index):
+                    items[future_to_index[future]] = future.result()
+                    completed_count += 1
+                    if progress_callback is not None:
+                        progress_callback(
+                            completed=completed_count,
+                            total=len(check_ids),
+                        )
     completed_items = [item for item in items if item is not None]
+    if cancelled:
+        for index, item in enumerate(items):
+            if item is None:
+                _mark_evidence_context_check_cancelled(
+                    project_root,
+                    check_ids[index],
+                )
     return {
         "max_workers": worker_count,
+        "status": "cancelled" if cancelled else "completed",
         "items": completed_items,
         "completed_count": sum(
             1 for item in completed_items if item.get("status") == "completed"
@@ -1980,6 +2082,9 @@ def start_full_pipeline_run(
 def complete_full_pipeline_run(
     project_root: Path,
     pipeline_run_id: int,
+    *,
+    progress_callback: Callable[..., None] | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Run one persisted full-pipeline run to completion."""
     with _write_connection(project_root) as connection:
@@ -1995,6 +2100,12 @@ def complete_full_pipeline_run(
         config=run.config,
         stages=_full_pipeline_stages(project_root, run.config),
         connection_factory=lambda: _write_connection(project_root),
+        should_cancel=is_cancelled,
+        progress_callback=(
+            (lambda progress: progress_callback(**progress))
+            if progress_callback is not None
+            else None
+        ),
     )
     return _pipeline_run_dict(completed)
 
@@ -2117,6 +2228,23 @@ def _mark_evidence_context_check_failed(
                 return
             check.status = EvidenceContextCheckStatus.FAILED
             check.failure_message = failure_message
+            update_evidence_context_check(connection, check)
+    except Exception:
+        return
+
+
+def _mark_evidence_context_check_cancelled(
+    project_root: Path,
+    check_id: int,
+) -> None:
+    try:
+        with _write_connection(project_root) as connection:
+            initialize_evidence_context_schema(connection)
+            check = load_evidence_context_check(connection, check_id)
+            if check is None:
+                return
+            check.status = EvidenceContextCheckStatus.CANCELLED
+            check.failure_message = "Cancelled before evidence processing started."
             update_evidence_context_check(connection, check)
     except Exception:
         return

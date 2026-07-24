@@ -574,7 +574,7 @@ async def mr_batch_submit(
     use_cache: bool = Form(False),
     run_methods: bool = Form(False),
 ) -> HTMLResponse:
-    """Run MR analysis for MR-ready relations in the current scope."""
+    """Queue MR analysis for MR-ready relations in the current scope."""
     parsed_extraction_run_id = _optional_int_form(extraction_run_id)
     skip_existing_mr_runs = not rerun_existing_mr_runs
     form_values = {
@@ -589,40 +589,34 @@ async def mr_batch_submit(
         "run_methods": run_methods,
     }
     try:
-        batch_result = services.run_mr_batch_from_relations(
+        job_id = services.enqueue_workflow_job(
             _project_root(request),
-            extraction_run_id=parsed_extraction_run_id,
-            limit=limit,
-            dataset_pair_strategy=dataset_pair_strategy,
-            population=population,
-            max_generated_queries=_optional_int_form(max_generated_queries),
-            max_refinement_rounds=_optional_int_form(max_refinement_rounds),
-            max_candidates=_optional_int_form(max_candidates),
-            max_results_per_query=_optional_int_form(max_results_per_query),
-            allow_unnormalized_relations=allow_unnormalized_relations,
-            use_cache=use_cache,
-            run_methods=run_methods,
-            max_workers=max_workers,
-            skip_existing_mr_runs=skip_existing_mr_runs,
-        )
-        message = (
-            "MR batch completed: "
-            f"{batch_result['success_count']} succeeded, "
-            f"{batch_result['failed_count']} failed, "
-            f"{batch_result['skipped_count']} skipped."
-        )
-        return _render_mr_batch(
-            request,
-            extraction_run_id=parsed_extraction_run_id,
-            limit=limit,
-            max_workers=max_workers,
-            allow_unnormalized_relations=allow_unnormalized_relations,
-            skip_existing_mr_runs=skip_existing_mr_runs,
-            extra={
-                "message": message,
-                "batch_result": batch_result,
-                **form_values,
+            "mr_batch",
+            {
+                "extraction_run_id": parsed_extraction_run_id,
+                "limit": limit,
+                "dataset_pair_strategy": dataset_pair_strategy,
+                "population": population,
+                "max_generated_queries": _optional_int_form(
+                    max_generated_queries
+                ),
+                "max_refinement_rounds": _optional_int_form(
+                    max_refinement_rounds
+                ),
+                "max_candidates": _optional_int_form(max_candidates),
+                "max_results_per_query": _optional_int_form(
+                    max_results_per_query
+                ),
+                "allow_unnormalized_relations": allow_unnormalized_relations,
+                "use_cache": use_cache,
+                "run_methods": run_methods,
+                "max_workers": max_workers,
+                "skip_existing_mr_runs": skip_existing_mr_runs,
             },
+        )
+        return _redirect(
+            "/jobs",
+            message=f"MR batch queued as background job #{job_id}.",
         )
     except Exception as error:
         return _render_mr_batch(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import AbstractContextManager
-from typing import Callable
+from typing import Any, Callable
 
 from .database import (
     create_pipeline_stage_run,
@@ -31,6 +31,8 @@ def run_serial_pipeline(
     config: dict,
     stages: list[PipelineStage],
     connection_factory: ConnectionFactory,
+    should_cancel: Callable[[], bool] | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> PipelineRun:
     """Run configured stages one-by-one and persist every stage outcome."""
     context = PipelineExecutionContext(
@@ -41,6 +43,26 @@ def run_serial_pipeline(
         start_pipeline_run(connection, pipeline_run_id)
 
     for index, stage in enumerate(stages, start=1):
+        if should_cancel is not None and should_cancel():
+            with connection_factory() as connection:
+                finish_pipeline_run(
+                    connection,
+                    pipeline_run_id,
+                    status=PipelineRunStatus.CANCELLED,
+                    summary=_summary_from_context(context),
+                    failure_message=f"Cancelled before stage: {stage.name}",
+                )
+                run = load_pipeline_run(connection, pipeline_run_id)
+            assert run is not None
+            return run
+        if progress_callback is not None:
+            progress_callback(
+                {
+                    "stage": stage.name,
+                    "stage_index": index,
+                    "stage_count": len(stages),
+                }
+            )
         with connection_factory() as connection:
             stage_run_id = create_pipeline_stage_run(
                 connection,

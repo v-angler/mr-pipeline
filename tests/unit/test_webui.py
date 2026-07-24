@@ -1606,63 +1606,68 @@ def test_webui_mr_batch_counts_failed_workflow_as_failed(tmp_path, monkeypatch):
     assert result["items"][0]["mr_run_id"] == 66
 
 
-def test_webui_mr_batch_submit_renders_summary(tmp_path, monkeypatch):
+def test_webui_mr_batch_cancels_before_starting_the_next_chunk(
+    tmp_path,
+    monkeypatch,
+):
+    _write_config(tmp_path)
+    monkeypatch.setattr(
+        webui_services,
+        "list_relations",
+        lambda project_root, **kwargs: [
+            {
+                "id": relation_id,
+                "exposure_text": f"Exposure {relation_id}",
+                "outcome_text": "Outcome",
+                "mr_readiness": "ready",
+            }
+            for relation_id in range(1, 4)
+        ],
+    )
+    calls = []
+    monkeypatch.setattr(
+        webui_services,
+        "run_mr_analysis_from_form",
+        lambda project_root, **kwargs: calls.append(kwargs["relation_id"])
+        or {
+            "status": "completed",
+            "mr_run_id": kwargs["relation_id"],
+            "failure_reason": None,
+            "failure_message": None,
+        },
+    )
+    cancellation_checks = iter([False, True])
+    progress = []
+
+    result = webui_services.run_mr_batch_from_relations(
+        tmp_path,
+        max_workers=2,
+        is_cancelled=lambda: next(cancellation_checks),
+        progress_callback=lambda **values: progress.append(values),
+    )
+
+    assert sorted(calls) == [1, 2]
+    assert result["status"] == "cancelled"
+    assert result["attempted_count"] == 2
+    assert result["cancelled_count"] == 1
+    assert result["items"][-1]["status"] == "cancelled"
+    assert progress[-1]["completed"] == 2
+
+
+def test_webui_mr_batch_submit_queues_persisted_job(tmp_path, monkeypatch):
     _write_config(tmp_path)
     app = create_app(project_root=tmp_path, start_datasette=False)
+    queued = []
 
-    def fake_run_mr_batch_from_relations(project_root: Path, **kwargs):
+    def fake_enqueue(project_root: Path, job_type: str, payload: dict):
         assert project_root == tmp_path
-        assert kwargs["extraction_run_id"] is None
-        assert kwargs["limit"] == 25
-        assert kwargs["dataset_pair_strategy"] == "ai_best_match"
-        assert kwargs["use_cache"] is True
-        assert kwargs["run_methods"] is True
-        assert kwargs["max_workers"] == 3
-        assert kwargs["allow_unnormalized_relations"] is True
-        assert kwargs["max_generated_queries"] == 5
-        assert kwargs["max_refinement_rounds"] == 3
-        assert kwargs["max_candidates"] == 20
-        assert kwargs["max_results_per_query"] == 20
-        assert kwargs["skip_existing_mr_runs"] is True
-        return {
-            "scope_relation_count": 2,
-            "ready_count": 2,
-            "attempted_count": 2,
-            "skipped_count": 0,
-            "existing_mr_run_skipped_count": 0,
-            "success_count": 1,
-            "failed_count": 1,
-            "allow_unnormalized_relations": True,
-            "skip_existing_mr_runs": True,
-            "max_workers": 3,
-            "items": [
-                {
-                    "relation_id": 10,
-                    "exposure_text": "BMI",
-                    "outcome_text": "Urate",
-                    "status": "success",
-                    "workflow_status": "trait_datasets_selected",
-                    "mr_run_id": 99,
-                    "failure_reason": None,
-                    "failure_message": None,
-                },
-                {
-                    "relation_id": 11,
-                    "exposure_text": "Microbiota",
-                    "outcome_text": "Urate",
-                    "status": "failed",
-                    "workflow_status": None,
-                    "mr_run_id": None,
-                    "failure_reason": "RuntimeError",
-                    "failure_message": "network unavailable",
-                },
-            ],
-        }
+        queued.append((job_type, payload))
+        return 41
 
     monkeypatch.setattr(
         webui_services,
-        "run_mr_batch_from_relations",
-        fake_run_mr_batch_from_relations,
+        "enqueue_workflow_job",
+        fake_enqueue,
     )
 
     async def submit_form():
@@ -1686,15 +1691,22 @@ def test_webui_mr_batch_submit_renders_summary(tmp_path, monkeypatch):
                     "allow_unnormalized_relations": "on",
                 },
             )
-            assert response.status_code == 200
-            assert "MR batch completed: 1 succeeded, 1 failed, 0 skipped." in (
-                response.text
-            )
-            assert "Batch Result" in response.text
-            assert "unnormalized allowed" in response.text
-            assert "rerun existing off" in response.text
-            assert "/mr-runs/99" in response.text
-            assert "network unavailable" in response.text
+            assert response.status_code == 303
+            assert response.headers["location"].startswith("/jobs?message=")
+            assert queued[0][0] == "mr_batch"
+            payload = queued[0][1]
+            assert payload["extraction_run_id"] is None
+            assert payload["limit"] == 25
+            assert payload["dataset_pair_strategy"] == "ai_best_match"
+            assert payload["use_cache"] is True
+            assert payload["run_methods"] is True
+            assert payload["max_workers"] == 3
+            assert payload["allow_unnormalized_relations"] is True
+            assert payload["max_generated_queries"] == 5
+            assert payload["max_refinement_rounds"] == 3
+            assert payload["max_candidates"] == 20
+            assert payload["max_results_per_query"] == 20
+            assert payload["skip_existing_mr_runs"] is True
 
     asyncio.run(submit_form())
 
@@ -1704,26 +1716,14 @@ def test_webui_mr_batch_submit_can_rerun_existing_mr_runs(tmp_path, monkeypatch)
     app = create_app(project_root=tmp_path, start_datasette=False)
     calls = []
 
-    def fake_run_mr_batch_from_relations(project_root: Path, **kwargs):
-        calls.append(kwargs)
-        return {
-            "scope_relation_count": 0,
-            "ready_count": 0,
-            "attempted_count": 0,
-            "skipped_count": 0,
-            "existing_mr_run_skipped_count": 0,
-            "success_count": 0,
-            "failed_count": 0,
-            "allow_unnormalized_relations": False,
-            "skip_existing_mr_runs": kwargs["skip_existing_mr_runs"],
-            "max_workers": 4,
-            "items": [],
-        }
+    def fake_enqueue(project_root: Path, job_type: str, payload: dict):
+        calls.append(payload)
+        return 42
 
     monkeypatch.setattr(
         webui_services,
-        "run_mr_batch_from_relations",
-        fake_run_mr_batch_from_relations,
+        "enqueue_workflow_job",
+        fake_enqueue,
     )
 
     async def submit_form():
@@ -1735,7 +1735,7 @@ def test_webui_mr_batch_submit_can_rerun_existing_mr_runs(tmp_path, monkeypatch)
                 "/mr-batch/run",
                 data={"rerun_existing_mr_runs": "on"},
             )
-            assert response.status_code == 200
+            assert response.status_code == 303
 
     asyncio.run(submit_form())
 

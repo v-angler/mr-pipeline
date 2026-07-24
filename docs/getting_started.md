@@ -175,10 +175,11 @@ history, and view the merged configuration. The WebUI attempts to start
 Datasette on <http://127.0.0.1:8001> when the configured SQLite database exists.
 The Database page also shows the manual Datasette command and a fallback link.
 
-Long-running evidence-context and full-pipeline actions are stored in
-`workflow_jobs`. Open `/jobs` to inspect queued/running/failed work or request
-cooperative cancellation. Jobs interrupted by an application restart are
-retried when their attempt budget permits.
+Long-running MR batches, evidence-context actions, and full-pipeline actions are
+stored in `workflow_jobs`. Open `/jobs` to inspect persisted stage/item progress,
+review failures, or request cooperative cancellation. Cancellation is checked
+between batch chunks and pipeline stages. Jobs interrupted by an application
+restart are retried when their attempt budget permits.
 
 Completed MR run pages can generate an immutable report bundle under
 `reports/mr_runs/<run-id>/<content-hash>/`. The downloadable ZIP includes HTML,

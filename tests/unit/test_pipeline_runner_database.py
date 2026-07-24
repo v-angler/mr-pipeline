@@ -157,3 +157,60 @@ def test_serial_pipeline_marks_failed_stage_and_stops(tmp_path):
         "mr_batch",
     ]
     assert persisted_stages[-1].status.value == "failed"
+
+
+def test_serial_pipeline_stops_between_stages_when_cancelled(tmp_path):
+    database_path = tmp_path / "pipeline.db"
+    connection = sqlite3.connect(database_path)
+    initialize_pipeline_schema(connection)
+    run_id = create_pipeline_run(connection, config={"pipeline": "test"})
+    connection.close()
+
+    @contextmanager
+    def connection_factory():
+        connection = sqlite3.connect(database_path)
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    cancellation_checks = iter([False, True])
+    progress = []
+    stages = [
+        PipelineStage(
+            name="literature_retrieval",
+            input={},
+            runner=lambda context: {"record_count": 1},
+        ),
+        PipelineStage(
+            name="extraction",
+            input={},
+            runner=lambda context: {"relation_count": 1},
+        ),
+    ]
+
+    run = run_serial_pipeline(
+        pipeline_run_id=run_id,
+        config={"pipeline": "test"},
+        stages=stages,
+        connection_factory=connection_factory,
+        should_cancel=lambda: next(cancellation_checks),
+        progress_callback=progress.append,
+    )
+
+    connection = sqlite3.connect(database_path)
+    persisted_stages = list_pipeline_stage_runs(connection, pipeline_run_id=run_id)
+    connection.close()
+
+    assert run.status.value == "cancelled"
+    assert run.failure_message == "Cancelled before stage: extraction"
+    assert [stage.stage_name for stage in persisted_stages] == [
+        "literature_retrieval"
+    ]
+    assert progress == [
+        {
+            "stage": "literature_retrieval",
+            "stage_index": 1,
+            "stage_count": 2,
+        }
+    ]
