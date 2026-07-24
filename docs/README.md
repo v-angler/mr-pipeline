@@ -52,6 +52,15 @@ MR pipeline.
   pipeline SQLite schema, including literature storage, extraction metadata,
   and extraction results.
 
+## WebUI Service Boundaries
+
+`src/webui/services.py` remains the compatibility facade used by routes and
+older callers. Workflow orchestration is split under
+`src/webui/service_modules/` into literature, extraction, normalization, MR,
+evidence, jobs, and reports domains. Domain modules own provider/workflow
+coordination; the facade supplies project configuration, database connection
+factories, and cross-domain query callbacks.
+
 ## ER Diagram Conventions
 
 The ER diagrams use a Crow's Foot style in PlantUML.

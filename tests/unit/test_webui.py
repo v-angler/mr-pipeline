@@ -60,6 +60,9 @@ from storage.literature import (
 )
 import webui.services as webui_services
 from webui.app import create_app
+from webui.service_modules import extraction as extraction_services
+from webui.service_modules import literature as literature_services
+from webui.service_modules import mr as mr_services
 from webui.services import dashboard_data, database_page_data
 
 
@@ -955,7 +958,7 @@ def test_webui_database_extraction_passes_ai_gilda_worker_count(tmp_path, monkey
         return ExtractionResult(run_id=7)
 
     monkeypatch.setattr(
-        webui_services,
+        extraction_services,
         "extract_exposure_outcome_relations",
         fake_extract_exposure_outcome_relations,
     )
@@ -1042,7 +1045,7 @@ def test_webui_ai_extraction_omits_rule_based_options(tmp_path, monkeypatch):
         return ExtractionResult(run_id=None)
 
     monkeypatch.setattr(
-        webui_services,
+        extraction_services,
         "extract_exposure_outcome_relations",
         fake_extract_exposure_outcome_relations,
     )
@@ -1072,7 +1075,7 @@ def test_webui_database_extraction_passes_literature_filter(tmp_path, monkeypatc
         return ExtractionResult(run_id=7)
 
     monkeypatch.setattr(
-        webui_services,
+        extraction_services,
         "extract_exposure_outcome_relations",
         fake_extract_exposure_outcome_relations,
     )
@@ -1107,7 +1110,7 @@ def test_webui_database_extraction_passes_literature_retrieval_run_filter(
         return ExtractionResult(run_id=7)
 
     monkeypatch.setattr(
-        webui_services,
+        extraction_services,
         "extract_exposure_outcome_relations",
         fake_extract_exposure_outcome_relations,
     )
@@ -1215,7 +1218,7 @@ def test_literature_retrieval_records_saved_run_for_extraction(
         source_database="pubmed",
     )
     monkeypatch.setattr(
-        webui_services,
+        literature_services,
         "retrieve_literature",
         lambda *args, **kwargs: [record],
     )
@@ -1971,7 +1974,7 @@ def test_webui_relation_based_mr_persists_and_renders_detail(tmp_path, monkeypat
         }
     )
     monkeypatch.setattr(
-        webui_services.OpenGWASClient,
+        mr_services.OpenGWASClient,
         "from_config",
         staticmethod(lambda config, project_root: fake_client),
     )
@@ -2044,7 +2047,7 @@ def test_webui_manual_mr_can_persist_and_render_detail(tmp_path, monkeypatch):
         }
     )
     monkeypatch.setattr(
-        webui_services.OpenGWASClient,
+        mr_services.OpenGWASClient,
         "from_config",
         staticmethod(lambda config, project_root: fake_client),
     )
@@ -2111,7 +2114,7 @@ def test_webui_relation_based_mr_can_run_without_persistence(tmp_path, monkeypat
         }
     )
     monkeypatch.setattr(
-        webui_services.OpenGWASClient,
+        mr_services.OpenGWASClient,
         "from_config",
         staticmethod(lambda config, project_root: fake_client),
     )

@@ -15,20 +15,21 @@ jobs:
           cache: pip
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
-      - name: Check formatting of the v1.1 reliability modules
+      - name: Check formatting of the v1.1 modules
         run: >-
           black --check src/reporting src/pipeline_runner/jobs.py
-          src/ai/database.py src/mr_analysis/diagnostics.py
+          src/ai/database.py src/mr_analysis/diagnostics.py src/webui/service_modules
           tests/unit/test_reporting.py tests/unit/test_pipeline_jobs.py
           tests/unit/test_ai_provenance.py
           tests/unit/test_mr_analysis_diagnostics.py
           tests/unit/test_mr_reference_regression.py
           tests/unit/test_storage_database.py
+          tests/unit/test_webui_service_boundaries.py
           tests/integration
-      - name: Lint the v1.1 reliability modules
+      - name: Lint the v1.1 modules
         run: >-
           flake8 src/reporting src/pipeline_runner/jobs.py
-          src/ai/database.py src/mr_analysis/diagnostics.py
+          src/ai/database.py src/mr_analysis/diagnostics.py src/webui/service_modules
           --max-line-length=88 --extend-ignore=E203,W503
       - run: python -m compileall -q src tests
       - run: pytest -m "not live_ai" --cov --cov-report=term-missing

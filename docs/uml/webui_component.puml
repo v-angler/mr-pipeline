@@ -20,7 +20,8 @@ package "Client" {
 package "src/webui" as WebUI {
   component "app.py\ncreate FastAPI app\nmount templates / static" as App <<entrypoint>>
   component "routes/\nHTTP endpoints and form actions" as Routes <<web>>
-  component "services/\npage data, workflow calls,\nand result summaries" as Services <<application>>
+  component "services.py\ncompatibility facade and\ncross-domain queries" as Services <<application>>
+  component "service_modules/\nliterature, extraction, normalization,\nMR, evidence, jobs, reports" as DomainServices <<application>>
   component "templates/\nJinja2 pages and partials" as Templates <<view>>
   component "static/\nCSS and client assets" as Static <<assets>>
 }
@@ -64,13 +65,14 @@ App --> Templates : configures
 App --> Static : mounts
 
 Routes --> Services : delegates
+Services --> DomainServices : delegates workflows
 Routes --> Templates : renders
 Routes --> Static : serves assets
 
-Services --> Configuration : reads merged config
-Services --> WorkflowAPI : starts pipeline work
-Services --> MRAnalysisAPI : runs transient MR analysis
-Services --> FullPipelineAPI : starts full-pipeline\nbackground runs
+DomainServices --> Configuration : receives merged config
+DomainServices --> WorkflowAPI : starts pipeline work
+DomainServices --> MRAnalysisAPI : runs transient MR analysis
+DomainServices --> FullPipelineAPI : starts full-pipeline\nbackground runs
 Services --> ResultAPI : reads result summaries\nand MR sensitivity labels
 
 WorkflowAPI --> SQLite : reads / writes
