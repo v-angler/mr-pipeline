@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+import time
+from pathlib import Path
 from threading import Lock
 from typing import Any, Protocol
 
 from ai.config import AIConfig, AITaskConfig, load_ai_config
 from ai.models import AIRequest, AIResponse
+from ai.database import record_ai_invocation
+from storage.database import connect_database
 
 
 class AIClient(Protocol):
@@ -120,6 +125,7 @@ class OpenAICompatibleAIClient:
 
         return self._response_from_completion(request, completion)
 
+
     def _get_sdk_client(self) -> Any | AIResponse:
         if self._sdk_client is not None:
             return self._sdk_client
@@ -202,16 +208,60 @@ class OpenAICompatibleAIClient:
         )
 
 
+class ProvenanceAIClient:
+    """Decorator that records AI inputs and outputs without provider secrets."""
+
+    def __init__(
+        self,
+        delegate: AIClient,
+        *,
+        config: dict[str, Any],
+        project_root: Path,
+    ) -> None:
+        self._delegate = delegate
+        self._config = config
+        self._project_root = project_root
+        self.provider = getattr(delegate, "provider", None)
+        self.model = getattr(delegate, "model", None)
+
+    def generate(self, request: AIRequest) -> AIResponse:
+        started = time.monotonic()
+        response = self._delegate.generate(request)
+        duration_ms = round((time.monotonic() - started) * 1000)
+        try:
+            connection = connect_database(self._config, self._project_root)
+            try:
+                record_ai_invocation(
+                    connection,
+                    request=request,
+                    response=response,
+                    duration_ms=duration_ms,
+                )
+            finally:
+                connection.close()
+        except (OSError, sqlite3.Error, ValueError):
+            pass
+        return response
+
+
 def create_ai_client(config: dict | AIConfig) -> AIClient:
     """Create the shared AI client from merged pipeline config or AIConfig."""
     ai_config = config if isinstance(config, AIConfig) else load_ai_config(config)
     if not ai_config.enabled:
-        return DisabledAIClient()
-    if not ai_config.api_key:
-        return MissingAPIKeyAIClient(ai_config)
-    if ai_config.provider in {"deepseek", "openai_compatible", "openai-compatible"}:
-        return OpenAICompatibleAIClient(ai_config)
-    return UnconfiguredAIClient(ai_config)
+        client: AIClient = DisabledAIClient()
+    elif not ai_config.api_key:
+        client = MissingAPIKeyAIClient(ai_config)
+    elif ai_config.provider in {"deepseek", "openai_compatible", "openai-compatible"}:
+        client = OpenAICompatibleAIClient(ai_config)
+    else:
+        client = UnconfiguredAIClient(ai_config)
+    if isinstance(config, dict) and config.get("_project_root") and config.get("paths"):
+        return ProvenanceAIClient(
+            client,
+            config=config,
+            project_root=Path(str(config["_project_root"])),
+        )
+    return client
 
 
 def _parse_json(content: str) -> dict[str, Any] | list[Any] | None:

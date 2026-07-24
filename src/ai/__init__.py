@@ -4,6 +4,7 @@ from ai.clients import (
     DisabledAIClient,
     MissingAPIKeyAIClient,
     OpenAICompatibleAIClient,
+    ProvenanceAIClient,
     create_ai_client,
 )
 from ai.config import AIConfig, AITaskConfig, load_ai_config
@@ -19,6 +20,7 @@ __all__ = [
     "DisabledAIClient",
     "MissingAPIKeyAIClient",
     "OpenAICompatibleAIClient",
+    "ProvenanceAIClient",
     "PromptTemplate",
     "build_ai_request",
     "create_ai_client",
