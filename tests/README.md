@@ -23,6 +23,12 @@ validation against an independently maintained implementation.
 Tests marked `live_ai` are release-only checks. They remain skipped unless
 `MR_PIPELINE_RUN_LIVE_AI=1` is explicitly set.
 
+`integration/test_offline_workflow.py` exercises literature storage, rule-based
+extraction, MR estimation with deterministic provider fixtures, and immutable
+report generation without network access. `integration/test_upgrade_path.py`
+loads the frozen `fixtures/v1_0_schema.sql` database shape and verifies the
+v1.1 backup/migration path preserves existing records.
+
 ## Current Notebooks
 
 - `notebooks/literature_retrieval.example.ipynb`: tracked template for biomedical

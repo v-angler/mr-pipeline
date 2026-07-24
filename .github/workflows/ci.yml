@@ -24,6 +24,7 @@ jobs:
           tests/unit/test_mr_analysis_diagnostics.py
           tests/unit/test_mr_reference_regression.py
           tests/unit/test_storage_database.py
+          tests/integration
       - name: Lint the v1.1 reliability modules
         run: >-
           flake8 src/reporting src/pipeline_runner/jobs.py
