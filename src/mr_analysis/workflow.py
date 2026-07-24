@@ -14,7 +14,13 @@ from .database import (
     store_mr_harmonized_snps,
     store_mr_instruments,
     store_mr_results,
+    store_mr_sensitivity_results,
     upsert_gwas_dataset,
+)
+from .diagnostics import (
+    instrument_strength_results,
+    leave_one_out_results,
+    steiger_directionality_result,
 )
 from .methods import run_mr_methods
 from .models import (
@@ -23,6 +29,7 @@ from .models import (
     MRHarmonizedSNP,
     MRInstrument,
     MRResult,
+    MRSensitivityResult,
 )
 from .preparation import (
     MRPreparationClient,
@@ -99,6 +106,7 @@ class MRWorkflowResult:
     outcome_associations: list[GWASSNPAssociation] = field(default_factory=list)
     harmonized_snps: list[MRHarmonizedSNP] = field(default_factory=list)
     mr_results: list[MRResult] = field(default_factory=list)
+    sensitivity_results: list[MRSensitivityResult] = field(default_factory=list)
     failure_reason: str | None = None
     failure_message: str | None = None
 
@@ -683,6 +691,32 @@ def _run_mr_estimation_stage(
             method_names=mr_config.get("methods"),
             min_instruments=min_instruments,
         )
+        result.sensitivity_results = instrument_strength_results(
+            result.exposure_instruments,
+            mr_run_id=mr_run_id,
+            weak_threshold=float(
+                mr_config.get("sensitivity", {}).get(
+                    "weak_instrument_f_threshold",
+                    10.0,
+                )
+            ),
+        )
+        result.sensitivity_results.extend(
+            leave_one_out_results(
+                result.harmonized_snps,
+                mr_run_id=mr_run_id,
+            )
+        )
+        result.sensitivity_results.append(
+            steiger_directionality_result(
+                result.harmonized_snps,
+                mr_run_id=mr_run_id,
+                exposure_sample_size=exposure_candidate.dataset.sample_size,
+                outcome_sample_size=outcome_candidate.dataset.sample_size,
+                exposure_is_binary=bool(exposure_candidate.dataset.case_count),
+                outcome_is_binary=bool(outcome_candidate.dataset.case_count),
+            )
+        )
         result.status = "completed"
         _persist_preparation_outputs(result, connection)
         if connection is not None and result.mr_run_id is not None:
@@ -715,6 +749,8 @@ def _persist_preparation_outputs(
         store_mr_harmonized_snps(connection, result.harmonized_snps)
     if result.mr_results:
         store_mr_results(connection, result.mr_results)
+    if result.sensitivity_results:
+        store_mr_sensitivity_results(connection, result.sensitivity_results)
 
 
 def _mark_failed(

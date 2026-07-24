@@ -217,6 +217,8 @@ def harmonize_snp_associations(
                 effect_allele=instrument.effect_allele,
                 other_allele=instrument.other_allele,
                 harmonization_status=status,
+                exposure_effect_allele_frequency=instrument.effect_allele_frequency,
+                outcome_effect_allele_frequency=outcome.effect_allele_frequency,
                 remove_reason=remove_reason,
             )
         )
@@ -271,6 +273,10 @@ def _removed_harmonized_snp(
         effect_allele=instrument.effect_allele,
         other_allele=instrument.other_allele,
         harmonization_status="removed",
+        exposure_effect_allele_frequency=instrument.effect_allele_frequency,
+        outcome_effect_allele_frequency=(
+            outcome.effect_allele_frequency if outcome is not None else None
+        ),
         remove_reason=reason,
     )
 

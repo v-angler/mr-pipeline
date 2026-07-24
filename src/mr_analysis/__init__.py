@@ -10,6 +10,7 @@ from .database import (
     store_mr_harmonized_snps,
     store_mr_instruments,
     store_mr_results,
+    store_mr_sensitivity_results,
     upsert_gwas_dataset,
 )
 from .models import (
@@ -20,6 +21,12 @@ from .models import (
     MRInstrument,
     MRResult,
     MRRun,
+    MRSensitivityResult,
+)
+from .diagnostics import (
+    instrument_strength_results,
+    leave_one_out_results,
+    steiger_directionality_result,
 )
 from .methods import (
     MRMethodError,
@@ -88,6 +95,7 @@ __all__ = [
     "MRResult",
     "MRRun",
     "MRSensitivitySummary",
+    "MRSensitivityResult",
     "MRWorkflowQuerySearch",
     "MRWorkflowResult",
     "MRWorkflowTraitMatch",
@@ -108,8 +116,10 @@ __all__ = [
     "gwas_dataset_from_metadata",
     "gwas_snp_association_from_metadata",
     "harmonize_snp_associations",
+    "instrument_strength_results",
     "initialize_mr_schema",
     "load_mr_run",
+    "leave_one_out_results",
     "mark_stale_mr_runs_failed",
     "normalize_gwasinfo_payload",
     "normalize_opengwas_record_payload",
@@ -129,6 +139,8 @@ __all__ = [
     "store_mr_harmonized_snps",
     "store_mr_instruments",
     "store_mr_results",
+    "store_mr_sensitivity_results",
+    "steiger_directionality_result",
     "summarize_mr_sensitivity",
     "upsert_gwas_dataset",
 ]

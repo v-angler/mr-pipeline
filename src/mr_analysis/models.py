@@ -103,6 +103,8 @@ class MRHarmonizedSNP:
     effect_allele: str
     other_allele: str
     harmonization_status: str
+    exposure_effect_allele_frequency: float | None = None
+    outcome_effect_allele_frequency: float | None = None
     remove_reason: str | None = None
     id: int | None = None
 
@@ -118,4 +120,18 @@ class MRResult:
     p_value: float
     snp_count: int
     diagnostics: dict[str, Any] = field(default_factory=dict)
+    id: int | None = None
+
+
+@dataclass
+class MRSensitivityResult:
+    """One persisted run-level or SNP-level sensitivity result."""
+
+    mr_run_id: int
+    analysis_type: str
+    snp: str | None = None
+    estimate: float | None = None
+    standard_error: float | None = None
+    p_value: float | None = None
+    details: dict[str, Any] = field(default_factory=dict)
     id: int | None = None

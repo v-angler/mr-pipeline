@@ -30,6 +30,7 @@ class MRSensitivitySummary:
 def summarize_mr_sensitivity(
     results: list[dict[str, Any]],
     *,
+    sensitivity_results: list[dict[str, Any]] | None = None,
     config: dict[str, Any] | None = None,
     p_value_threshold: float = SIGNIFICANCE_THRESHOLD,
 ) -> MRSensitivitySummary:
@@ -65,8 +66,19 @@ def summarize_mr_sensitivity(
         egger,
         intercept_p_value_threshold=thresholds["egger_intercept_p_value_threshold"],
     )
-    outlier_status = "unknown"
-    steiger_direction = "unknown"
+    sensitivity_results = sensitivity_results or []
+    outlier_status = _sensitivity_detail(
+        sensitivity_results,
+        "outlier_analysis",
+        "status",
+        "unknown",
+    )
+    steiger_direction = _sensitivity_detail(
+        sensitivity_results,
+        "steiger_directionality",
+        "direction",
+        "unknown",
+    )
     evidence_strength = _evidence_strength(
         mr_signal=mr_signal,
         method_consistency=method_consistency,
@@ -102,6 +114,22 @@ def summarize_mr_sensitivity(
         "egger_intercept": _diagnostic_number(egger, "intercept"),
         "egger_intercept_p_value": _diagnostic_number(egger, "intercept_p_value"),
     }
+    strength: dict[str, Any] = next(
+        (
+            item.get("details", {})
+            for item in sensitivity_results
+            if item.get("analysis_type") == "instrument_strength_summary"
+        ),
+        {},
+    )
+    diagnostics.update(
+        {
+            "minimum_f": strength.get("minimum_f"),
+            "median_f": strength.get("median_f"),
+            "mean_f": strength.get("mean_f"),
+            "weak_instrument_count": strength.get("weak_count"),
+        }
+    )
     return MRSensitivitySummary(
         mr_signal=mr_signal,
         method_consistency=method_consistency,
@@ -125,6 +153,18 @@ def summarize_mr_sensitivity(
             key: value for key, value in diagnostics.items() if value is not None
         },
     )
+
+
+def _sensitivity_detail(
+    results: list[dict[str, Any]],
+    analysis_type: str,
+    key: str,
+    default: str,
+) -> str:
+    for result in results:
+        if result.get("analysis_type") == analysis_type:
+            return str((result.get("details") or {}).get(key, default))
+    return default
 
 
 def _mr_signal(

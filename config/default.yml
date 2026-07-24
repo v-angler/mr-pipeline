@@ -15,6 +15,10 @@ logging:
   level: INFO
   file: logs/pipeline.log
 
+jobs:
+  max_attempts: 2
+  poll_interval_seconds: 0.5
+
 ai:
   enabled: true
   provider: deepseek
@@ -158,6 +162,7 @@ mr:
   p_value_threshold: 0.05
   sensitivity:
     p_value_threshold: 0.05
+    weak_instrument_f_threshold: 10.0
     heterogeneity:
       q_p_value_threshold: 0.05
       q_per_df_moderate_threshold: 1.25

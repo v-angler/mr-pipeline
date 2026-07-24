@@ -14,6 +14,7 @@ from .models import (
     MRInstrument,
     MRResult,
     MRRun,
+    MRSensitivityResult,
 )
 
 
@@ -111,6 +112,20 @@ def initialize_mr_schema(connection: sqlite3.Connection) -> None:
             UNIQUE (mr_run_id, method_name)
         );
 
+        CREATE TABLE IF NOT EXISTS mr_sensitivity_results (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            mr_run_id INTEGER NOT NULL,
+            analysis_type TEXT NOT NULL,
+            snp TEXT,
+            estimate REAL,
+            standard_error REAL,
+            p_value REAL,
+            details_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (mr_run_id) REFERENCES mr_runs(id) ON DELETE CASCADE,
+            UNIQUE (mr_run_id, analysis_type, snp)
+        );
+
         CREATE INDEX IF NOT EXISTS idx_gwas_datasets_provider
         ON gwas_datasets(provider);
 
@@ -170,8 +185,26 @@ def initialize_mr_schema(connection: sqlite3.Connection) -> None:
 
         CREATE INDEX IF NOT EXISTS idx_mr_results_method_name
         ON mr_results(method_name);
+
+        CREATE INDEX IF NOT EXISTS idx_mr_sensitivity_results_run_id
+        ON mr_sensitivity_results(mr_run_id);
+
+        CREATE INDEX IF NOT EXISTS idx_mr_sensitivity_results_type
+        ON mr_sensitivity_results(analysis_type);
         """)
     connection.commit()
+    _ensure_column(
+        connection,
+        "mr_harmonized_snps",
+        "exposure_effect_allele_frequency",
+        "REAL",
+    )
+    _ensure_column(
+        connection,
+        "mr_harmonized_snps",
+        "outcome_effect_allele_frequency",
+        "REAL",
+    )
     _ensure_mr_runs_relation_id_nullable(connection)
     connection.executescript("""
         CREATE INDEX IF NOT EXISTS idx_mr_runs_relation_id
@@ -477,8 +510,10 @@ def store_mr_harmonized_snps(
             INSERT INTO mr_harmonized_snps (
                 mr_run_id, snp, exposure_beta, exposure_standard_error,
                 outcome_beta, outcome_standard_error, effect_allele,
-                other_allele, harmonization_status, remove_reason
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                other_allele, harmonization_status,
+                exposure_effect_allele_frequency,
+                outcome_effect_allele_frequency, remove_reason
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 harmonized_snp.mr_run_id,
@@ -490,6 +525,8 @@ def store_mr_harmonized_snps(
                 harmonized_snp.effect_allele,
                 harmonized_snp.other_allele,
                 harmonized_snp.harmonization_status,
+                harmonized_snp.exposure_effect_allele_frequency,
+                harmonized_snp.outcome_effect_allele_frequency,
                 harmonized_snp.remove_reason,
             ),
         )
@@ -536,6 +573,63 @@ def store_mr_results(connection: sqlite3.Connection, results: list[MRResult]) ->
         ).fetchone()
         result.id = int(row[0])
     connection.commit()
+
+
+def store_mr_sensitivity_results(
+    connection: sqlite3.Connection,
+    results: list[MRSensitivityResult],
+) -> None:
+    """Persist run-level and SNP-level sensitivity diagnostics."""
+    for result in results:
+        connection.execute(
+            """
+            INSERT INTO mr_sensitivity_results (
+                mr_run_id, analysis_type, snp, estimate, standard_error,
+                p_value, details_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(mr_run_id, analysis_type, snp) DO UPDATE SET
+                estimate = excluded.estimate,
+                standard_error = excluded.standard_error,
+                p_value = excluded.p_value,
+                details_json = excluded.details_json,
+                created_at = excluded.created_at
+            """,
+            (
+                result.mr_run_id,
+                result.analysis_type,
+                result.snp,
+                result.estimate,
+                result.standard_error,
+                result.p_value,
+                _json_dumps(result.details),
+                _utc_now(),
+            ),
+        )
+        row = connection.execute(
+            """
+            SELECT id FROM mr_sensitivity_results
+            WHERE mr_run_id = ? AND analysis_type = ? AND snp IS ?
+            """,
+            (result.mr_run_id, result.analysis_type, result.snp),
+        ).fetchone()
+        result.id = int(row[0])
+    connection.commit()
+
+
+def _ensure_column(
+    connection: sqlite3.Connection,
+    table_name: str,
+    column_name: str,
+    definition: str,
+) -> None:
+    columns = {
+        row[1] for row in connection.execute(f"PRAGMA table_info({table_name})")
+    }
+    if column_name not in columns:
+        connection.execute(
+            f"ALTER TABLE {table_name} ADD COLUMN {column_name} {definition}"
+        )
+        connection.commit()
 
 
 def _utc_now() -> str:

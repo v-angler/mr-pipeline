@@ -13,6 +13,16 @@ The notebooks are intended to:
 Reusable implementation logic should live under `src/`, not inside notebooks.
 The notebooks should import that logic and act as thin interactive entry points.
 
+## Automated Regression Fixtures
+
+`fixtures/mr_reference_results.json` is a frozen, non-trivial analytical
+regression fixture for IVW, MR-Egger, and weighted-median outputs. It prevents
+silent estimator drift but is not a substitute for future cross-tool
+validation against an independently maintained implementation.
+
+Tests marked `live_ai` are release-only checks. They remain skipped unless
+`MR_PIPELINE_RUN_LIVE_AI=1` is explicitly set.
+
 ## Current Notebooks
 
 - `notebooks/literature_retrieval.example.ipynb`: tracked template for biomedical
