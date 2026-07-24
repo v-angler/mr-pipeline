@@ -6,7 +6,6 @@ import copy
 import json
 import os
 import sqlite3
-import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -42,17 +41,29 @@ from mr_evidence_context import (
     update_evidence_context_check,
 )
 from pipeline_runner import (
+    LocalJobCoordinator,
     PipelineRun,
     PipelineStage,
     PipelineStageRun,
     create_pipeline_run,
+    enqueue_job,
+    initialize_job_schema,
     initialize_pipeline_schema,
+    list_jobs,
     list_pipeline_runs,
     list_pipeline_stage_runs,
     load_pipeline_run,
     run_serial_pipeline,
+    request_job_cancellation,
 )
 from pipeline_config import load_config
+from reporting import (
+    create_report_artifact,
+    generate_report_bundle,
+    initialize_reporting_schema,
+    list_report_artifacts,
+    load_report_artifact,
+)
 from storage.database import connect_database
 from storage.literature import (
     create_literature_retrieval_run,
@@ -85,24 +96,68 @@ MR_DATASET_PAIR_STRATEGY_OPTIONS = [
 ]
 
 
-def start_background_task(function, *args, **kwargs) -> str:
-    """Run a best-effort local background task in a daemon thread."""
-    thread = threading.Thread(
-        target=function,
-        args=args,
-        kwargs=kwargs,
-        daemon=True,
+def enqueue_workflow_job(
+    project_root: Path,
+    job_type: str,
+    payload: dict[str, Any],
+) -> int:
+    """Persist work for the local coordinator."""
+    config = load_runtime_config(project_root)
+    with _write_connection(project_root) as connection:
+        initialize_job_schema(connection)
+        return enqueue_job(
+            connection,
+            job_type=job_type,
+            payload=payload,
+            max_attempts=int(config.get("jobs", {}).get("max_attempts", 2)),
+        )
+
+
+def create_job_coordinator(project_root: Path) -> LocalJobCoordinator:
+    """Create the single-workstation persisted job coordinator."""
+    config = load_runtime_config(project_root)
+    handlers = {
+        "evidence_context_single": lambda payload: complete_mr_evidence_context_check(
+            project_root,
+            int(payload["check_id"]),
+        ),
+        "evidence_context_batch": lambda payload: run_mr_evidence_context_batch_checks(
+            project_root,
+            [int(value) for value in payload["check_ids"]],
+            max_workers=int(payload["max_workers"]),
+        ),
+        "full_pipeline": lambda payload: complete_full_pipeline_run(
+            project_root,
+            int(payload["pipeline_run_id"]),
+        ),
+    }
+    return LocalJobCoordinator(
+        connection_factory=lambda: _write_connection(project_root),
+        handlers=handlers,
+        poll_interval_seconds=float(
+            config.get("jobs", {}).get("poll_interval_seconds", 0.5)
+        ),
     )
-    thread.start()
-    return thread.name
+
+
+def workflow_jobs_page_data(project_root: Path) -> dict[str, Any]:
+    with _write_connection(project_root) as connection:
+        return {"jobs": list_jobs(connection, limit=100)}
+
+
+def cancel_workflow_job(project_root: Path, job_id: int) -> bool:
+    with _write_connection(project_root) as connection:
+        return request_job_cancellation(connection, job_id)
 
 
 def load_runtime_config(project_root: Path) -> dict[str, Any]:
     """Load project configuration from the requested project root."""
-    return load_config(
+    config = load_config(
         default_path=project_root / "config/default.yml",
         local_path=project_root / "config/local.yml",
     )
+    config["_project_root"] = str(project_root.resolve())
+    return config
 
 
 def database_info(project_root: Path) -> dict[str, Any]:
@@ -1468,9 +1523,29 @@ def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
             """,
             (run_id,),
         )
+        sensitivity_rows = (
+            _safe_fetchall(
+                connection,
+                """
+                SELECT analysis_type, snp, estimate, standard_error,
+                       p_value, details_json, created_at
+                FROM mr_sensitivity_results
+                WHERE mr_run_id = ?
+                ORDER BY analysis_type, snp
+                """,
+                (run_id,),
+            )
+            if _table_exists(connection, "mr_sensitivity_results")
+            else []
+        )
         evidence_context_checks, evidence_context = _evidence_context_detail(
             connection,
             run_id,
+        )
+        reports = (
+            list_report_artifacts(connection, run_id)
+            if _table_exists(connection, "report_artifacts")
+            else []
         )
 
         harmonized = [_row_dict(row) for row in harmonized_snps]
@@ -1478,8 +1553,16 @@ def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
             row for row in harmonized if row.get("harmonization_status") != "retained"
         ]
         result_details = [_mr_result_detail(row) for row in results]
+        sensitivity_details = [
+            {
+                **_row_dict(row),
+                "details": _json_loads_mapping(row["details_json"]),
+            }
+            for row in sensitivity_rows
+        ]
         sensitivity_summary = summarize_mr_sensitivity(
             result_details,
+            sensitivity_results=sensitivity_details,
             config=load_runtime_config(project_root),
         )
         return {
@@ -1498,13 +1581,60 @@ def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
             "retained_harmonized_count": len(harmonized) - len(removed),
             "removed_harmonized_count": len(removed),
             "removed_reasons": _removed_reason_counts_from_rows(removed),
+            "sensitivity_results": sensitivity_details,
             "results": result_details,
             "sensitivity": _sensitivity_summary_detail(sensitivity_summary),
             "evidence_context_checks": evidence_context_checks,
             "evidence_context": evidence_context,
+            "reports": reports,
         }
     finally:
         connection.close()
+
+
+def generate_mr_report(project_root: Path, run_id: int) -> dict[str, Any]:
+    """Generate and persist one immutable MR report bundle."""
+    detail = mr_run_detail(project_root, run_id)
+    if detail is None:
+        raise ValueError(f"MR run {run_id} does not exist.")
+    config = load_runtime_config(project_root)
+    reports_dir = Path(config.get("paths", {}).get("reports_dir", "reports"))
+    if not reports_dir.is_absolute():
+        reports_dir = project_root / reports_dir
+    manifest = generate_report_bundle(detail, reports_root=reports_dir)
+    bundle_path = reports_dir / "mr_runs" / str(run_id) / manifest["content_hash"]
+    with _write_connection(project_root) as connection:
+        initialize_mr_schema(connection)
+        initialize_reporting_schema(connection)
+        artifact_id = create_report_artifact(
+            connection,
+            mr_run_id=run_id,
+            content_hash=manifest["content_hash"],
+            relative_path=str(bundle_path.relative_to(project_root)),
+            manifest=manifest,
+        )
+    return {"id": artifact_id, **manifest}
+
+
+def mr_report_download_path(
+    project_root: Path,
+    run_id: int,
+    report_id: int,
+) -> Path:
+    """Resolve a report archive while keeping it inside the project root."""
+    with _write_connection(project_root) as connection:
+        initialize_reporting_schema(connection)
+        artifact = load_report_artifact(connection, report_id)
+    if artifact is None or artifact["mr_run_id"] != run_id:
+        raise ValueError("Report artifact not found.")
+    bundle = (project_root / artifact["relative_path"]).resolve()
+    root = project_root.resolve()
+    if root not in bundle.parents:
+        raise ValueError("Invalid report artifact path.")
+    archive = bundle / "report_bundle.zip"
+    if not archive.is_file():
+        raise ValueError("Report archive is missing.")
+    return archive
 
 
 def run_mr_evidence_context(project_root: Path, run_id: int) -> dict[str, Any]:
@@ -3238,7 +3368,7 @@ def _evidence_context_ai_client(config: dict[str, Any]):
     ai_config = load_ai_config(config)
     if not ai_config.enabled or ai_config.api_key is None:
         return None
-    return create_ai_client(ai_config)
+    return create_ai_client(config)
 
 
 def _extraction_result_summary(result) -> dict[str, Any]:

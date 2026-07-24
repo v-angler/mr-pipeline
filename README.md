@@ -13,11 +13,12 @@ This project aims to overcome the limitations of existing MR pipelines by develo
 ## Key Features
 
 - **Automated Literature Mining**: Systematically extracts exposure–outcome hypotheses from biomedical literature databases (e.g., PubMed)
-- **NLP-Based Extraction**: Uses advanced biomedical NLP tools for Named Entity Recognition (NER) and dependency parsing to identify plausible exposure–outcome pairs
-- **Ontology Integration**: Performs concept normalization using biomedical ontologies (e.g., UMLS) for consistent terminology
-- **Automated MR Analysis**: Retrieves GWAS summary statistics and applies multiple MR methods (IVW, MR-Egger, MR-PRESSO, etc.) for robust causal inference
+- **Structured Extraction**: Uses rule-based or schema-constrained AI extraction to identify directional exposure–outcome pairs
+- **Ontology Integration**: Performs concept normalization with Gilda and optional AI-assisted candidate review
+- **Automated MR Analysis**: Retrieves OpenGWAS summary statistics and applies IVW, MR-Egger, and weighted-median estimation
 - **MR Evidence Context Classification**: Classifies completed MR results against prior MR studies, RCT evidence, reviews, and source observational claims
-- **Comprehensive Reporting**: Automatically generates reports with interpretations, visualizations, and summary tables
+- **Reproducible Reporting**: Generates content-addressed HTML/CSV/plot bundles with a hashed manifest
+- **Reliable Local Jobs**: Persists long-running evidence and full-pipeline work so interrupted jobs can be retried
 - **Interpretable Results**: Provides transparent and reproducible analyses, addressing limitations of opaque LLM-based approaches
 
 ## Objectives
@@ -74,13 +75,14 @@ The pipeline consists of seven main stages:
 - **Python**: Chosen for its strong ecosystem in biomedical informatics, including tools like Biopython, BioBERT, and owlready2
 
 ### NLP and Text Processing
-- **BioBERT**: Domain-specific pre-trained language model for biomedical text mining
+- **Rule-based extraction**: Deterministic directional relation extraction
+- **Schema-constrained AI extraction**: Optional provider-neutral JSON extraction
+- **Gilda**: Biomedical entity grounding and AI-assisted candidate review
 - **Biopython**: Python tools for computational biology and bioinformatics
-- **UMLS**: Unified Medical Language System for concept normalization
 
 ### MR Analysis
-- **Genal**: Python package for parallelized MR analysis and risk scoring
-- **TwoSampleMR**: R package/API for batch MR analyses (MR-Egger, IVW, MR-PRESSO)
+- **OpenGWAS adapter**: Dataset search and summary-association retrieval
+- **Built-in estimators**: IVW, MR-Egger, and weighted median
 
 ### GWAS Data Sources
 - **IEU OpenGWAS**: Centralized repository for MR-ready GWAS data
@@ -92,7 +94,8 @@ The pipeline consists of seven main stages:
 - **Inverse-Variance Weighted (IVW)**: Weighted average of SNP-specific estimates
 - **MR-Egger**: Detects and adjusts for directional pleiotropy
 - **Weighted Median**: Consistent estimates even if up to half of instruments are invalid
-- **MR-PRESSO**: Detects and corrects for horizontal pleiotropic outliers
+- **Sensitivity diagnostics**: Instrument F statistics, heterogeneity,
+  leave-one-out analysis, and metadata-gated Steiger directionality
 
 ## Installation
 
@@ -138,6 +141,16 @@ The project is expected to produce:
 
 4. **Open-Source Release**: Complete software released on GitHub as an open-source codebase
 
+## Research Limitations
+
+- Outputs are research aids, not clinical recommendations.
+- Automated extraction, normalization, and GWAS trait matching have not yet
+  been validated against a manually annotated scientific gold standard.
+- Steiger directionality remains explicitly unknown when required metadata is
+  unavailable or the trait scale is unsuitable.
+- MR-PRESSO, sample-overlap correction, and replication-dataset automation are
+  not implemented in v1.1.
+
 ## Ethical Considerations
 
 - Only publicly available, summary-level data are used, minimizing privacy risks
@@ -163,10 +176,6 @@ This project is licensed under the Apache License 2.0. See [LICENSE](LICENSE).
 
 - Zhao, S., et al. (2021). Biomedical literature mining: challenges and solutions. *(Reference details to be added)*
 
-## License
-
-*(License information will be added)*
-
 ## Contributing
 
-*(Contributing guidelines will be added)*
+See [CONTRIBUTING.md](CONTRIBUTING.md).

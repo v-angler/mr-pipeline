@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Form, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from . import services
 
@@ -432,10 +432,10 @@ async def mr_evidence_context_submit(
         root = _project_root(request)
         result = services.start_mr_evidence_context(root, run_id)
         if result["started"]:
-            services.start_background_task(
-                services.complete_mr_evidence_context_check,
+            services.enqueue_workflow_job(
                 root,
-                result["check_id"],
+                "evidence_context_single",
+                {"check_id": result["check_id"]},
             )
         return _redirect(
             f"/mr-runs/{run_id}",
@@ -446,6 +446,44 @@ async def mr_evidence_context_submit(
         )
     except Exception as error:
         return _redirect(f"/mr-runs/{run_id}", error=str(error))
+
+
+@router.post("/mr-runs/{run_id}/reports")
+async def mr_report_generate(request: Request, run_id: int) -> RedirectResponse:
+    """Generate a reproducible report bundle for one completed MR run."""
+    try:
+        result = services.generate_mr_report(_project_root(request), run_id)
+        return _redirect(
+            f"/mr-runs/{run_id}",
+            message=f"Report #{result['id']} is ready.",
+        )
+    except Exception as error:
+        return _redirect(f"/mr-runs/{run_id}", error=str(error))
+
+
+@router.get("/mr-runs/{run_id}/reports")
+async def mr_reports_index(request: Request, run_id: int) -> RedirectResponse:
+    """Return to the MR detail page where report versions are listed."""
+    return _redirect(f"/mr-runs/{run_id}")
+
+
+@router.get("/mr-runs/{run_id}/reports/{report_id}/download")
+async def mr_report_download(
+    request: Request,
+    run_id: int,
+    report_id: int,
+) -> FileResponse:
+    """Download one immutable report bundle."""
+    archive = services.mr_report_download_path(
+        _project_root(request),
+        run_id,
+        report_id,
+    )
+    return FileResponse(
+        archive,
+        media_type="application/zip",
+        filename=f"mr-run-{run_id}-report-{report_id}.zip",
+    )
 
 
 @router.get("/runs", response_class=HTMLResponse)
@@ -642,11 +680,13 @@ async def evidence_context_batch_submit(
             max_workers=max_workers,
         )
         if result["check_ids"]:
-            services.start_background_task(
-                services.run_mr_evidence_context_batch_checks,
+            services.enqueue_workflow_job(
                 root,
-                result["check_ids"],
-                max_workers=result["max_workers"],
+                "evidence_context_batch",
+                {
+                    "check_ids": result["check_ids"],
+                    "max_workers": result["max_workers"],
+                },
             )
         return _redirect(
             "/evidence-context-batch",
@@ -746,10 +786,10 @@ async def pipeline_run_submit(
             evidence_context_limit=evidence_context_limit,
         )
         pipeline_run_id = int(result["pipeline_run_id"])
-        services.start_background_task(
-            services.complete_full_pipeline_run,
+        services.enqueue_workflow_job(
             root,
-            pipeline_run_id,
+            "full_pipeline",
+            {"pipeline_run_id": pipeline_run_id},
         )
         return _redirect(
             f"/pipeline-runs/{pipeline_run_id}",
@@ -793,6 +833,30 @@ async def database(request: Request) -> HTMLResponse:
             **services.database_page_data(_project_root(request)),
             "datasette_status": request.app.state.datasette_status,
         },
+    )
+
+
+@router.get("/jobs", response_class=HTMLResponse)
+async def workflow_jobs(request: Request) -> HTMLResponse:
+    """List persisted local background jobs."""
+    return _render(
+        request,
+        "jobs.html",
+        services.workflow_jobs_page_data(_project_root(request)),
+    )
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def workflow_job_cancel(request: Request, job_id: int) -> RedirectResponse:
+    """Request cooperative cancellation for queued or running work."""
+    cancelled = services.cancel_workflow_job(_project_root(request), job_id)
+    return _redirect(
+        "/jobs",
+        message=(
+            f"Cancellation requested for job #{job_id}."
+            if cancelled
+            else f"Job #{job_id} is already terminal or does not exist."
+        ),
     )
 
 
@@ -995,6 +1059,7 @@ def _render(
                     ("/mr-batch", "MR Batch"),
                     ("/evidence-context-batch", "Evidence Context Batch"),
                     ("/pipeline-runs", "Full Pipeline"),
+                    ("/jobs", "Background Jobs"),
                 ],
             },
             {

@@ -67,7 +67,7 @@ def test_webui_app_registers_expected_routes(tmp_path):
     _write_config(tmp_path)
 
     app = create_app(project_root=tmp_path, start_datasette=False)
-    route_paths = {route.path for route in app.routes}
+    route_paths = set(app.openapi()["paths"])
 
     assert "/" in route_paths
     assert "/normalization" in route_paths
@@ -76,6 +76,9 @@ def test_webui_app_registers_expected_routes(tmp_path):
     assert "/evidence-context-batch" in route_paths
     assert "/pipeline-runs" in route_paths
     assert "/pipeline-runs/{pipeline_run_id}" in route_paths
+    assert "/jobs" in route_paths
+    assert "/mr-runs/{run_id}/reports" in route_paths
+    assert "/mr-runs/{run_id}/reports/{report_id}/download" in route_paths
     assert app.state.project_root == tmp_path
 
 
@@ -118,6 +121,7 @@ def test_webui_primary_pages_render(tmp_path):
                 "/mr-analysis",
                 "/mr-batch",
                 "/pipeline-runs",
+                "/jobs",
                 "/runs",
                 "/relations",
                 "/database",
@@ -183,7 +187,7 @@ def test_flash_message_query_params_are_cleared_after_render(tmp_path):
 
 def test_mr_evidence_context_post_redirects_to_run_detail(tmp_path, monkeypatch):
     _write_config(tmp_path)
-    queued_tasks = []
+    queued_jobs = []
     monkeypatch.setattr(
         webui_services,
         "start_mr_evidence_context",
@@ -195,9 +199,9 @@ def test_mr_evidence_context_post_redirects_to_run_detail(tmp_path, monkeypatch)
     )
     monkeypatch.setattr(
         webui_services,
-        "start_background_task",
-        lambda function, *args, **kwargs: queued_tasks.append(
-            (function, args, kwargs)
+        "enqueue_workflow_job",
+        lambda project_root, job_type, payload: queued_jobs.append(
+            (project_root, job_type, payload)
         ),
     )
     app = create_app(project_root=tmp_path, start_datasette=False)
@@ -217,12 +221,8 @@ def test_mr_evidence_context_post_redirects_to_run_detail(tmp_path, monkeypatch)
                 "Evidence+context+check+%2312+started"
                 in response.headers["location"]
             )
-            assert queued_tasks == [
-                (
-                    webui_services.complete_mr_evidence_context_check,
-                    (tmp_path, 12),
-                    {},
-                )
+            assert queued_jobs == [
+                (tmp_path, "evidence_context_single", {"check_id": 12})
             ]
 
     asyncio.run(submit())
@@ -233,7 +233,7 @@ def test_evidence_context_batch_page_and_submit_queue_background_work(
     monkeypatch,
 ):
     _write_config(tmp_path)
-    queued_tasks = []
+    queued_jobs = []
     monkeypatch.setattr(
         webui_services,
         "evidence_context_batch_page_data",
@@ -273,9 +273,9 @@ def test_evidence_context_batch_page_and_submit_queue_background_work(
     )
     monkeypatch.setattr(
         webui_services,
-        "start_background_task",
-        lambda function, *args, **kwargs: queued_tasks.append(
-            (function, args, kwargs)
+        "enqueue_workflow_job",
+        lambda project_root, job_type, payload: queued_jobs.append(
+            (project_root, job_type, payload)
         ),
     )
     app = create_app(project_root=tmp_path, start_datasette=False)
@@ -300,11 +300,11 @@ def test_evidence_context_batch_page_and_submit_queue_background_work(
             assert response.status_code == 303
             assert "Queued+2+evidence-context+checks" in response.headers["location"]
             assert "mr_batch_run_id=3" in response.headers["location"]
-            assert queued_tasks == [
+            assert queued_jobs == [
                 (
-                    webui_services.run_mr_evidence_context_batch_checks,
-                    (tmp_path, [21, 22]),
-                    {"max_workers": 2},
+                    tmp_path,
+                    "evidence_context_batch",
+                    {"check_ids": [21, 22], "max_workers": 2},
                 )
             ]
 
@@ -379,7 +379,7 @@ def test_evidence_context_batch_can_scope_to_mr_batch_run(tmp_path, monkeypatch)
 
 def test_full_pipeline_page_and_submit_queue_background_work(tmp_path, monkeypatch):
     _write_config(tmp_path)
-    queued_tasks = []
+    queued_jobs = []
     monkeypatch.setattr(
         webui_services,
         "pipeline_runs_page_data",
@@ -425,9 +425,9 @@ def test_full_pipeline_page_and_submit_queue_background_work(tmp_path, monkeypat
     )
     monkeypatch.setattr(
         webui_services,
-        "start_background_task",
-        lambda function, *args, **kwargs: queued_tasks.append(
-            (function, args, kwargs)
+        "enqueue_workflow_job",
+        lambda project_root, job_type, payload: queued_jobs.append(
+            (project_root, job_type, payload)
         ),
     )
     app = create_app(project_root=tmp_path, start_datasette=False)
@@ -477,12 +477,8 @@ def test_full_pipeline_page_and_submit_queue_background_work(tmp_path, monkeypat
             assert response.headers["location"].startswith(
                 "/pipeline-runs/31?message="
             )
-            assert queued_tasks == [
-                (
-                    webui_services.complete_full_pipeline_run,
-                    (tmp_path, 31),
-                    {},
-                )
+            assert queued_jobs == [
+                (tmp_path, "full_pipeline", {"pipeline_run_id": 31})
             ]
 
     asyncio.run(request_pages())

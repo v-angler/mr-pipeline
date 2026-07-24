@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Background Jobs · MR Pipeline{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div><h1>Background Jobs</h1>
+  <p>Persisted work survives application restarts and is retried within its attempt budget.</p></div>
+</section>
+<section class="panel">
+{% if jobs %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>ID</th><th>Type</th><th>Status</th><th>Attempts</th><th>Created</th><th>Error</th><th>Action</th></tr></thead>
+    <tbody>
+    {% for job in jobs %}
+      <tr>
+        <td>{{ job.id }}</td><td>{{ job.job_type }}</td>
+        <td><span class="status-pill compact">{{ job.status }}</span></td>
+        <td>{{ job.attempts }}/{{ job.max_attempts }}</td>
+        <td>{{ job.created_at }}</td><td>{{ job.failure_message or "" }}</td>
+        <td>
+        {% if job.status in ["queued", "running"] %}
+          <form method="post" action="/jobs/{{ job.id }}/cancel">
+            <button type="submit" class="secondary">Cancel</button>
+          </form>
+        {% else %}—{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+{% else %}
+  <p class="empty">No background jobs have been queued.</p>
+{% endif %}
+</section>
+{% endblock %}

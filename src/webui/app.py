@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .routes import router
-from .services import database_info
+from .services import create_job_coordinator, database_info
 
 
 def create_app(
@@ -29,11 +29,14 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        app.state.job_coordinator = create_job_coordinator(root)
+        app.state.job_coordinator.start()
         if start_datasette:
             app.state.datasette_status = app.state.ensure_datasette()
         try:
             yield
         finally:
+            app.state.job_coordinator.stop()
             process = app.state.datasette_process
             if process is not None and process.poll() is None:
                 process.terminate()

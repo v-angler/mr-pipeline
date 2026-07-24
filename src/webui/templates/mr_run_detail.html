@@ -45,6 +45,39 @@
     <div class="metric"><span>MR Results</span><strong>{{ detail.results|length }}</strong></div>
   </section>
 
+  <section class="panel">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Reproducible output</p>
+        <h2>Research Reports</h2>
+      </div>
+      <form method="post" action="/mr-runs/{{ run.id }}/reports">
+        <button type="submit">Generate HTML/CSV report</button>
+      </form>
+    </div>
+    {% if detail.reports %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Content hash</th><th>Created</th><th>Download</th></tr>
+          </thead>
+          <tbody>
+          {% for report in detail.reports %}
+            <tr>
+              <td>{{ report.id }}</td>
+              <td><code>{{ report.content_hash }}</code></td>
+              <td>{{ report.created_at }}</td>
+              <td><a href="/mr-runs/{{ run.id }}/reports/{{ report.id }}/download">ZIP bundle</a></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty">No report bundle has been generated.</p>
+    {% endif %}
+  </section>
+
   {% if detail.relation %}
     <section>
       <div class="section-title">

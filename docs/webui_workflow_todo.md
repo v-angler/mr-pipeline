@@ -2,8 +2,8 @@
 
 ## Progress Pages
 
-The current WebUI uses synchronous form submissions with short running notices.
-Add first-class background jobs and progress pages for long-running workflows:
+Evidence-context and full-pipeline work now use persisted local jobs with
+restart recovery and cooperative cancellation. Remaining progress work:
 
 - MR Batch: relation-level progress, running/completed/failed counters, worker
   count, per-relation error reporting, and links to created MR runs.
@@ -25,7 +25,7 @@ Add first-class background jobs and progress pages for long-running workflows:
 - Add skip/rerun controls for relations with existing MR runs.
 - Add a persisted batch-run record so batch settings and per-relation outcomes
   remain inspectable after the page refreshes.
-- Add cancellation support for background batch jobs.
+- Add finer-grained cancellation checks inside individual provider calls.
 
 ## Pipeline Workflow Follow-Ups
 

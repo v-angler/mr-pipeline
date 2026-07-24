@@ -20,6 +20,13 @@ from .models import (
     PipelineStageStatus,
 )
 from .workflow import run_serial_pipeline
+from .jobs import (
+    LocalJobCoordinator,
+    enqueue_job,
+    initialize_job_schema,
+    list_jobs,
+    request_job_cancellation,
+)
 
 __all__ = [
     "PipelineExecutionContext",
@@ -36,6 +43,11 @@ __all__ = [
     "list_pipeline_runs",
     "list_pipeline_stage_runs",
     "load_pipeline_run",
+    "LocalJobCoordinator",
+    "enqueue_job",
+    "initialize_job_schema",
+    "list_jobs",
+    "request_job_cancellation",
     "run_serial_pipeline",
     "start_pipeline_run",
 ]
