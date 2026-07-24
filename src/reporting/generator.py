@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import html
+import importlib.metadata
 import json
 import platform
 import sys
@@ -64,10 +65,20 @@ def generate_report_bundle(
     manifest = {
         "mr_run_id": run_id,
         "content_hash": content_hash,
+        "input_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "python_version": platform.python_version(),
         "platform": platform.platform(),
         "random_seed": (detail["run"].get("config") or {}).get("random_seed"),
+        "dataset_ids": sorted(
+            {
+                str(selection["provider_dataset_id"])
+                for selection in detail.get("selections", [])
+                if selection.get("provider_dataset_id")
+            }
+        ),
+        "analysis_config": _safe_analysis_config(detail["run"].get("config") or {}),
+        "software_versions": _software_versions(),
         "files": {
             path.name: hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted(generated_files)
@@ -147,7 +158,7 @@ def _scatter_plot(path: Path, rows: list[dict[str, Any]]) -> None:
     )
     axis.set(xlabel="Exposure beta", ylabel="Outcome beta", title="SNP effects")
     fig.tight_layout()
-    fig.savefig(path, dpi=150)
+    _save_figure(fig, path)
     plt.close(fig)
 
 
@@ -166,7 +177,7 @@ def _funnel_plot(path: Path, rows: list[dict[str, Any]]) -> None:
     axis.scatter(ratios[: len(precisions)], precisions)
     axis.set(xlabel="Ratio estimate", ylabel="Precision", title="Funnel plot")
     fig.tight_layout()
-    fig.savefig(path, dpi=150)
+    _save_figure(fig, path)
     plt.close(fig)
 
 
@@ -180,7 +191,7 @@ def _forest_plot(path: Path, rows: list[dict[str, Any]]) -> None:
     axis.set_yticks(range(len(rows)), labels=labels)
     axis.set(xlabel="MR estimate (95% CI)", title="MR method estimates")
     fig.tight_layout()
-    fig.savefig(path, dpi=150)
+    _save_figure(fig, path)
     plt.close(fig)
 
 
@@ -194,8 +205,46 @@ def _leave_one_out_plot(path: Path, rows: list[dict[str, Any]]) -> None:
     axis.set_yticks(range(len(rows)), labels=labels)
     axis.set(xlabel="IVW estimate (95% CI)", title="Leave-one-out analysis")
     fig.tight_layout()
-    fig.savefig(path, dpi=150)
+    _save_figure(fig, path)
     plt.close(fig)
+
+
+def _save_figure(figure: Any, png_path: Path) -> None:
+    figure.savefig(png_path, dpi=150)
+    figure.savefig(png_path.with_suffix(".svg"), format="svg")
+
+
+def _software_versions() -> dict[str, str]:
+    versions = {"python": platform.python_version()}
+    for package_name in ("mr-pipeline", "matplotlib", "numpy", "pandas", "scipy"):
+        try:
+            versions[package_name] = importlib.metadata.version(package_name)
+        except importlib.metadata.PackageNotFoundError:
+            versions[package_name] = "not-installed"
+    return versions
+
+
+def _safe_analysis_config(config: dict[str, Any]) -> dict[str, Any]:
+    selected = {
+        key: config[key]
+        for key in ("gwas", "mr", "mr_evidence_context", "random_seed")
+        if key in config
+    }
+    return _redact_sensitive(selected)
+
+
+def _redact_sensitive(value: Any, key: str = "") -> Any:
+    sensitive_fragments = ("api_key", "apikey", "jwt", "password", "secret", "token")
+    if any(fragment in key.lower() for fragment in sensitive_fragments):
+        return "[redacted]"
+    if isinstance(value, dict):
+        return {
+            str(item_key): _redact_sensitive(item_value, str(item_key))
+            for item_key, item_value in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_sensitive(item) for item in value]
+    return value
 
 
 def _report_html(detail: dict[str, Any], plot_files: list[str]) -> str:
