@@ -9,8 +9,7 @@ from lit_mining import entrez
 
 
 def test_parse_pubmed_records_preserves_publication_types_as_terms():
-    root = ET.fromstring(
-        """
+    root = ET.fromstring("""
         <PubmedArticleSet>
           <PubmedArticle>
             <MedlineCitation>
@@ -24,8 +23,7 @@ def test_parse_pubmed_records_preserves_publication_types_as_terms():
             </MedlineCitation>
           </PubmedArticle>
         </PubmedArticleSet>
-        """
-    )
+        """)
 
     record = entrez.parse_pubmed_records(root)[0]
 
@@ -50,7 +48,10 @@ def test_get_text_reads_from_cache_without_request(tmp_path, monkeypatch):
     get_mock = Mock()
     monkeypatch.setattr(entrez.requests, "get", get_mock)
 
-    assert entrez._get_text("https://example.test/efetch.fcgi", params, config) == "<root />"
+    assert (
+        entrez._get_text("https://example.test/efetch.fcgi", params, config)
+        == "<root />"
+    )
     get_mock.assert_not_called()
 
 
@@ -89,6 +90,24 @@ def test_request_text_retries_http_200_invalid_xml(monkeypatch):
 
     assert text == "<PubmedArticleSet />"
     assert get_mock.call_count == 2
+
+
+def test_request_text_honors_retry_after_header(monkeypatch):
+    config = {"cache_api_responses": False, "retries": 1, "timeout_seconds": 1}
+    throttled = Mock(text="", headers={"Retry-After": "4"})
+    throttled.raise_for_status.side_effect = requests.HTTPError("throttled")
+    success = Mock(text="ok", headers={})
+    success.raise_for_status.return_value = None
+    monkeypatch.setattr(
+        entrez.requests,
+        "get",
+        Mock(side_effect=[throttled, success]),
+    )
+    sleep_mock = Mock()
+    monkeypatch.setattr(entrez.time, "sleep", sleep_mock)
+
+    assert entrez._request_text("https://example.test/esearch.fcgi", {}, config) == "ok"
+    sleep_mock.assert_called_once_with(4.0)
 
 
 def test_get_text_discards_invalid_xml_cache_before_refetch(tmp_path, monkeypatch):

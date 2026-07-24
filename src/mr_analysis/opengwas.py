@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import re
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -113,6 +115,9 @@ class OpenGWASClient:
         base_url: str = "https://api.opengwas.io/api",
         jwt: str | None = None,
         timeout_seconds: int = 60,
+        retries: int = 3,
+        retry_backoff_seconds: float = 1.0,
+        min_request_interval_seconds: float = 0.0,
         association_batch_size: int = 64,
         cache: OpenGWASCache | None = None,
         session: HTTPSession | None = None,
@@ -122,11 +127,19 @@ class OpenGWASClient:
             os.environ.get("OPENGWAS_JWT")
         )
         self.timeout_seconds = timeout_seconds
+        self.retries = max(0, int(retries))
+        self.retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
+        self.min_request_interval_seconds = max(
+            0.0,
+            float(min_request_interval_seconds),
+        )
         self.association_batch_size = max(1, association_batch_size)
         self.cache = cache
         self.session = session or requests.Session()
         self.last_allowance_headers: dict[str, str] = {}
         self._allowance_retry_after_until: datetime | None = None
+        self._request_lock = threading.Lock()
+        self._last_request_monotonic: float | None = None
 
     @classmethod
     def from_config(
@@ -145,6 +158,11 @@ class OpenGWASClient:
             base_url=str(gwas_config.get("base_url", "https://api.opengwas.io/api")),
             jwt=_clean_optional_string(gwas_config.get("opengwas_jwt")),
             timeout_seconds=int(gwas_config.get("timeout_seconds", 60)),
+            retries=int(gwas_config.get("retries", 3)),
+            retry_backoff_seconds=float(gwas_config.get("retry_backoff_seconds", 1.0)),
+            min_request_interval_seconds=float(
+                gwas_config.get("min_request_interval_seconds", 0.0)
+            ),
             association_batch_size=int(gwas_config.get("association_batch_size", 64)),
             cache=cache,
             session=session,
@@ -298,14 +316,14 @@ class OpenGWASClient:
         return clumped_rsids_from_payload(payload)
 
     def _get_json(self, endpoint: str) -> Any:
-        self._raise_if_allowance_wait_active()
         url = f"{self.base_url}/{endpoint.strip('/')}"
-        response = self.session.get(
-            url,
-            headers=self._headers(),
-            timeout=self.timeout_seconds,
+        return self._request_json(
+            lambda: self.session.get(
+                url,
+                headers=self._headers(),
+                timeout=self.timeout_seconds,
+            )
         )
-        return self._response_json(response)
 
     def _post_json_with_cache(
         self,
@@ -325,15 +343,50 @@ class OpenGWASClient:
         return payload
 
     def _post_json(self, endpoint: str, params: dict[str, Any]) -> Any:
-        self._raise_if_allowance_wait_active()
         url = f"{self.base_url}/{endpoint.strip('/')}"
-        response = self.session.post(
-            url,
-            headers=self._headers(),
-            json=params,
-            timeout=self.timeout_seconds,
+        return self._request_json(
+            lambda: self.session.post(
+                url,
+                headers=self._headers(),
+                json=params,
+                timeout=self.timeout_seconds,
+            )
         )
-        return self._response_json(response)
+
+    def _request_json(self, request: Any) -> Any:
+        """Execute one provider request with throttling and transient retries."""
+        last_error: Exception | None = None
+        for attempt in range(self.retries + 1):
+            self._raise_if_allowance_wait_active()
+            self._respect_request_interval()
+            try:
+                response = request()
+                status_code = getattr(response, "status_code", None)
+                if status_code == 429:
+                    return self._response_json(response)
+                if status_code is not None and 500 <= int(status_code) < 600:
+                    raise OpenGWASError(
+                        f"OpenGWAS returned transient HTTP {status_code}."
+                    )
+                return self._response_json(response)
+            except (requests.RequestException, OpenGWASError) as error:
+                last_error = error
+                if attempt >= self.retries or not _is_transient_error(error):
+                    raise
+                time.sleep(self.retry_backoff_seconds * (2**attempt))
+        raise OpenGWASError(f"OpenGWAS request failed: {last_error}")
+
+    def _respect_request_interval(self) -> None:
+        if self.min_request_interval_seconds <= 0:
+            return
+        with self._request_lock:
+            now = time.monotonic()
+            if self._last_request_monotonic is not None:
+                elapsed = now - self._last_request_monotonic
+                remaining = self.min_request_interval_seconds - elapsed
+                if remaining > 0:
+                    time.sleep(remaining)
+            self._last_request_monotonic = time.monotonic()
 
     def _headers(self) -> dict[str, str] | None:
         if not self.jwt:
@@ -392,6 +445,12 @@ class OpenGWASClient:
             f"Retry after about {max(1, seconds)} seconds; "
             "the client is blocking another request to avoid repeated 429 errors."
         )
+
+
+def _is_transient_error(error: Exception) -> bool:
+    if isinstance(error, requests.RequestException):
+        return True
+    return isinstance(error, OpenGWASError) and "transient HTTP" in str(error)
 
 
 def normalize_gwasinfo_payload(payload: Any) -> list[dict[str, Any]]:
@@ -541,7 +600,9 @@ def _safe_phrase_contains(left_text: str, right_text: str) -> bool:
         return False
     if len(right_tokens) == 1 and len(right_tokens[0]) < 4:
         return False
-    return _contains_token_sequence(left_tokens, right_tokens) or _contains_token_sequence(
+    return _contains_token_sequence(
+        left_tokens, right_tokens
+    ) or _contains_token_sequence(
         right_tokens,
         left_tokens,
     )

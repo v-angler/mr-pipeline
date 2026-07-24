@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -13,7 +14,15 @@ from urllib.parse import urlencode, urljoin
 
 import requests
 
-from .models import LiteratureAuthor, LiteratureRecord, LiteratureSection, LiteratureTerm
+from .models import (
+    LiteratureAuthor,
+    LiteratureRecord,
+    LiteratureSection,
+    LiteratureTerm,
+)
+
+_REQUEST_RATE_LOCK = threading.Lock()
+_LAST_REQUEST_AT: dict[str, float] = {}
 
 
 def search_pubmed_ids(query: str, literature_config: dict[str, Any]) -> list[str]:
@@ -36,7 +45,9 @@ def search_pubmed_ids(query: str, literature_config: dict[str, Any]) -> list[str
     return json.loads(text)["esearchresult"]["idlist"]
 
 
-def fetch_pubmed_xml(pmids: list[str], literature_config: dict[str, Any]) -> ET.Element | None:
+def fetch_pubmed_xml(
+    pmids: list[str], literature_config: dict[str, Any]
+) -> ET.Element | None:
     """Fetch PubMed metadata XML for a batch of PMIDs."""
     if not pmids:
         return None
@@ -85,7 +96,9 @@ def parse_pubmed_records(root: ET.Element) -> list[LiteratureRecord]:
         pmcid = _article_id(article, "pmc")
         doi = _article_id(article, "doi")
         title = _element_text(article.find(".//ArticleTitle")) or "Untitled"
-        abstract_parts = [_element_text(part) for part in article.findall(".//Abstract/AbstractText")]
+        abstract_parts = [
+            _element_text(part) for part in article.findall(".//Abstract/AbstractText")
+        ]
         abstract = "\n".join(part for part in abstract_parts if part) or None
         publication_year, publication_date = _publication_date(article)
         sections = []
@@ -143,7 +156,9 @@ def enrich_with_pmc_full_text(
     if not sections:
         return record
 
-    abstract_sections = [section for section in record.sections if section.section_type == "abstract"]
+    abstract_sections = [
+        section for section in record.sections if section.section_type == "abstract"
+    ]
     offset = len(abstract_sections)
     record.sections = abstract_sections + [
         LiteratureSection(
@@ -195,7 +210,9 @@ def _first_child_named(element: ET.Element, name: str) -> ET.Element | None:
     return matches[0] if matches else None
 
 
-def _request_params(literature_config: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+def _request_params(
+    literature_config: dict[str, Any], params: dict[str, Any]
+) -> dict[str, Any]:
     """Attach optional NCBI email and API key settings to request parameters."""
     email = literature_config.get("email")
     if email and email != "your.email@example.com":
@@ -208,7 +225,9 @@ def _request_params(literature_config: dict[str, Any], params: dict[str, Any]) -
     return params
 
 
-def _get_text(endpoint: str, params: dict[str, Any], literature_config: dict[str, Any]) -> str:
+def _get_text(
+    endpoint: str, params: dict[str, Any], literature_config: dict[str, Any]
+) -> str:
     """Return an E-utilities response body, using optional cache and retry settings."""
     cache_path = _cache_path(endpoint, params, literature_config)
     if cache_path is not None and cache_path.exists():
@@ -227,14 +246,18 @@ def _get_text(endpoint: str, params: dict[str, Any], literature_config: dict[str
     return text
 
 
-def _request_text(endpoint: str, params: dict[str, Any], literature_config: dict[str, Any]) -> str:
+def _request_text(
+    endpoint: str, params: dict[str, Any], literature_config: dict[str, Any]
+) -> str:
     """Execute an HTTP GET request with configured retry attempts."""
     timeout_seconds = literature_config["timeout_seconds"]
     retries = max(0, int(literature_config["retries"]))
     last_error: requests.RequestException | None = None
 
     for attempt in range(retries + 1):
+        response = None
         try:
+            _respect_request_interval(endpoint, literature_config)
             response = requests.get(endpoint, params=params, timeout=timeout_seconds)
             response.raise_for_status()
             _validate_response_text(response.text, params)
@@ -243,9 +266,47 @@ def _request_text(endpoint: str, params: dict[str, Any], literature_config: dict
             last_error = error
             if attempt == retries:
                 break
-            time.sleep(min(2**attempt, 8))
+            time.sleep(_retry_delay(response, attempt, literature_config))
 
     raise last_error or requests.RequestException("NCBI request failed")
+
+
+def _respect_request_interval(
+    endpoint: str,
+    literature_config: dict[str, Any],
+) -> None:
+    interval = max(
+        0.0,
+        float(literature_config.get("min_request_interval_seconds", 0.0)),
+    )
+    if interval <= 0:
+        return
+    provider_key = endpoint.split("/entrez/", 1)[0]
+    with _REQUEST_RATE_LOCK:
+        now = time.monotonic()
+        previous = _LAST_REQUEST_AT.get(provider_key)
+        if previous is not None:
+            remaining = interval - (now - previous)
+            if remaining > 0:
+                time.sleep(remaining)
+        _LAST_REQUEST_AT[provider_key] = time.monotonic()
+
+
+def _retry_delay(
+    response: Any,
+    attempt: int,
+    literature_config: dict[str, Any],
+) -> float:
+    headers = getattr(response, "headers", None)
+    retry_after = headers.get("Retry-After") if isinstance(headers, dict) else None
+    if retry_after is not None:
+        try:
+            return min(max(0.0, float(retry_after)), 60.0)
+        except (TypeError, ValueError):
+            pass
+    base = max(0.0, float(literature_config.get("retry_backoff_seconds", 1.0)))
+    maximum = max(0.0, float(literature_config.get("max_retry_delay_seconds", 8.0)))
+    return min(base * (2**attempt), maximum)
 
 
 def _validate_response_text(text: str, params: dict[str, Any]) -> None:
@@ -265,7 +326,9 @@ def _validate_response_text(text: str, params: dict[str, Any]) -> None:
         raise requests.RequestException(f"NCBI returned an XML error: {message}")
 
 
-def _cache_path(endpoint: str, params: dict[str, Any], literature_config: dict[str, Any]) -> Path | None:
+def _cache_path(
+    endpoint: str, params: dict[str, Any], literature_config: dict[str, Any]
+) -> Path | None:
     """Build a stable cache file path for a request when caching is enabled."""
     if not literature_config["cache_api_responses"]:
         return None
@@ -334,7 +397,9 @@ def _parse_orcid(author: ET.Element) -> str | None:
         if identifier.attrib.get("Source", "").upper() == "ORCID":
             value = _clean_text(identifier.text)
             if value:
-                return value.removeprefix("https://orcid.org/").removeprefix("http://orcid.org/")
+                return value.removeprefix("https://orcid.org/").removeprefix(
+                    "http://orcid.org/"
+                )
     return None
 
 
@@ -372,14 +437,20 @@ def _parse_pubmed_terms(article: ET.Element) -> list[LiteratureTerm]:
 
 def _parse_pmc_sections(root: ET.Element) -> list[LiteratureSection]:
     """Parse body sections from PMC full-text XML."""
-    body = next((element for element in root.iter() if _local_name(element) == "body"), None)
+    body = next(
+        (element for element in root.iter() if _local_name(element) == "body"), None
+    )
     if body is None:
         return []
 
     sections: list[LiteratureSection] = []
-    for section in [element for element in body.iter() if _local_name(element) == "sec"]:
+    for section in [
+        element for element in body.iter() if _local_name(element) == "sec"
+    ]:
         title = _element_text(_first_child_named(section, "title"))
-        paragraph_texts = [_element_text(child) for child in _children_named(section, "p")]
+        paragraph_texts = [
+            _element_text(child) for child in _children_named(section, "p")
+        ]
         text = "\n".join(part for part in paragraph_texts if part)
         if text:
             sections.append(

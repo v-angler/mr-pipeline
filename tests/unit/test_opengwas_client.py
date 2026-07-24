@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from mr_analysis import opengwas
 from mr_analysis.opengwas import (
     OpenGWASCache,
     OpenGWASClient,
@@ -219,6 +220,46 @@ def test_open_gwas_client_blocks_requests_after_allowance_exhaustion():
     assert len(session.calls) == 1
 
 
+def test_open_gwas_client_retries_transient_provider_errors(monkeypatch):
+    session = SequencedSession(
+        [
+            FakeResponse(None, status_code=503),
+            FakeResponse({"ieu-a-2": {"trait": "Body mass index"}}),
+        ]
+    )
+    sleeps = []
+    monkeypatch.setattr(opengwas.time, "sleep", sleeps.append)
+    client = OpenGWASClient(
+        session=session,
+        retries=2,
+        retry_backoff_seconds=0.25,
+    )
+
+    rows = client.gwasinfo(use_cache=False)
+
+    assert rows[0]["id"] == "ieu-a-2"
+    assert len(session.calls) == 2
+    assert sleeps == [0.25]
+
+
+def test_open_gwas_client_reads_reliability_settings_from_config():
+    client = OpenGWASClient.from_config(
+        {
+            "gwas": {
+                "cache_api_responses": False,
+                "retries": 5,
+                "retry_backoff_seconds": 0.4,
+                "min_request_interval_seconds": 0.2,
+            }
+        },
+        session=FakeSession([]),
+    )
+
+    assert client.retries == 5
+    assert client.retry_backoff_seconds == 0.4
+    assert client.min_request_interval_seconds == 0.2
+
+
 def test_gwas_snp_association_from_metadata_maps_opengwas_fields():
     association = gwas_snp_association_from_metadata(
         {
@@ -421,3 +462,17 @@ class FakeSession:
         )
         payload = self.payloads.pop(0)
         return FakeResponse(payload, self.status_code, self.headers)
+
+
+class SequencedSession:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def get(self, url, *, headers=None, timeout=None):
+        self.calls.append({"method": "get", "url": url})
+        return self.responses.pop(0)
+
+    def post(self, url, *, headers=None, params=None, json=None, timeout=None):
+        self.calls.append({"method": "post", "url": url})
+        return self.responses.pop(0)
