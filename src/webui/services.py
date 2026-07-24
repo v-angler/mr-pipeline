@@ -43,34 +43,27 @@ from mr_evidence_context import (
 )
 from pipeline_runner import (
     JobContext,
-    LocalJobCoordinator,
     PipelineRun,
     PipelineStage,
     PipelineStageRun,
     create_pipeline_run,
-    enqueue_job,
-    initialize_job_schema,
     initialize_pipeline_schema,
-    list_jobs,
     list_pipeline_runs,
     list_pipeline_stage_runs,
     load_pipeline_run,
     run_serial_pipeline,
-    request_job_cancellation,
 )
 from pipeline_config import load_config
 from reporting import (
-    create_report_artifact,
-    generate_report_bundle,
-    initialize_reporting_schema,
     list_report_artifacts,
-    load_report_artifact,
 )
 from storage.database import connect_database
 from storage.literature import (
     create_literature_retrieval_run,
     initialize_literature_schema,
 )
+from webui.service_modules import jobs as job_services
+from webui.service_modules import reports as report_services
 
 DEFAULT_DATASETTE_URL = "http://127.0.0.1:8001"
 DEFAULT_MR_BATCH_RELATION_LIMIT = 0
@@ -105,17 +98,15 @@ def enqueue_workflow_job(
 ) -> int:
     """Persist work for the local coordinator."""
     config = load_runtime_config(project_root)
-    with _write_connection(project_root) as connection:
-        initialize_job_schema(connection)
-        return enqueue_job(
-            connection,
-            job_type=job_type,
-            payload=payload,
-            max_attempts=int(config.get("jobs", {}).get("max_attempts", 2)),
-        )
+    return job_services.enqueue(
+        lambda: _write_connection(project_root),
+        job_type=job_type,
+        payload=payload,
+        max_attempts=int(config.get("jobs", {}).get("max_attempts", 2)),
+    )
 
 
-def create_job_coordinator(project_root: Path) -> LocalJobCoordinator:
+def create_job_coordinator(project_root: Path):
     """Create the single-workstation persisted job coordinator."""
     config = load_runtime_config(project_root)
 
@@ -160,8 +151,8 @@ def create_job_coordinator(project_root: Path) -> LocalJobCoordinator:
         "mr_batch": mr_batch,
         "full_pipeline": full_pipeline,
     }
-    return LocalJobCoordinator(
-        connection_factory=lambda: _write_connection(project_root),
+    return job_services.build_coordinator(
+        lambda: _write_connection(project_root),
         handlers=handlers,
         poll_interval_seconds=float(
             config.get("jobs", {}).get("poll_interval_seconds", 0.5)
@@ -170,13 +161,11 @@ def create_job_coordinator(project_root: Path) -> LocalJobCoordinator:
 
 
 def workflow_jobs_page_data(project_root: Path) -> dict[str, Any]:
-    with _write_connection(project_root) as connection:
-        return {"jobs": list_jobs(connection, limit=100)}
+    return job_services.page_data(lambda: _write_connection(project_root))
 
 
 def cancel_workflow_job(project_root: Path, job_id: int) -> bool:
-    with _write_connection(project_root) as connection:
-        return request_job_cancellation(connection, job_id)
+    return job_services.cancel(lambda: _write_connection(project_root), job_id)
 
 
 def load_runtime_config(project_root: Path) -> dict[str, Any]:
@@ -1667,26 +1656,13 @@ def mr_run_detail(project_root: Path, run_id: int) -> dict[str, Any] | None:
 
 def generate_mr_report(project_root: Path, run_id: int) -> dict[str, Any]:
     """Generate and persist one immutable MR report bundle."""
-    detail = mr_run_detail(project_root, run_id)
-    if detail is None:
-        raise ValueError(f"MR run {run_id} does not exist.")
-    config = load_runtime_config(project_root)
-    reports_dir = Path(config.get("paths", {}).get("reports_dir", "reports"))
-    if not reports_dir.is_absolute():
-        reports_dir = project_root / reports_dir
-    manifest = generate_report_bundle(detail, reports_root=reports_dir)
-    bundle_path = reports_dir / "mr_runs" / str(run_id) / manifest["content_hash"]
-    with _write_connection(project_root) as connection:
-        initialize_mr_schema(connection)
-        initialize_reporting_schema(connection)
-        artifact_id = create_report_artifact(
-            connection,
-            mr_run_id=run_id,
-            content_hash=manifest["content_hash"],
-            relative_path=str(bundle_path.relative_to(project_root)),
-            manifest=manifest,
-        )
-    return {"id": artifact_id, **manifest}
+    return report_services.generate(
+        project_root=project_root,
+        run_id=run_id,
+        detail=mr_run_detail(project_root, run_id),
+        config=load_runtime_config(project_root),
+        connection_factory=lambda: _write_connection(project_root),
+    )
 
 
 def mr_report_download_path(
@@ -1695,19 +1671,12 @@ def mr_report_download_path(
     report_id: int,
 ) -> Path:
     """Resolve a report archive while keeping it inside the project root."""
-    with _write_connection(project_root) as connection:
-        initialize_reporting_schema(connection)
-        artifact = load_report_artifact(connection, report_id)
-    if artifact is None or artifact["mr_run_id"] != run_id:
-        raise ValueError("Report artifact not found.")
-    bundle = (project_root / artifact["relative_path"]).resolve()
-    root = project_root.resolve()
-    if root not in bundle.parents:
-        raise ValueError("Invalid report artifact path.")
-    archive = bundle / "report_bundle.zip"
-    if not archive.is_file():
-        raise ValueError("Report archive is missing.")
-    return archive
+    return report_services.download_path(
+        project_root=project_root,
+        run_id=run_id,
+        report_id=report_id,
+        connection_factory=lambda: _write_connection(project_root),
+    )
 
 
 def run_mr_evidence_context(project_root: Path, run_id: int) -> dict[str, Any]:
