@@ -331,9 +331,7 @@ class LocalJobCoordinator:
                     )
             else:
                 cancelled = context.is_cancelled()
-                context.update_progress(
-                    stage="cancelled" if cancelled else "completed"
-                )
+                context.update_progress(stage="cancelled" if cancelled else "completed")
                 self._finish(
                     job["id"],
                     status="cancelled" if cancelled else "completed",
